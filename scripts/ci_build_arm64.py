@@ -147,7 +147,7 @@ def archive_needs_rebuild(pkg_path: Path) -> bool:
     return False
 
 
-def compute_missing_arm64(only_pkg: str = "") -> list[tuple[str, str, Path]]:
+def compute_missing_arm64(only_pkg: str = "", only_missing: bool = False) -> list[tuple[str, str, Path]]:
     """Return ordered list of (repo, pkgname, pkgbuild_path) needing darwin_arm64 builds."""
     if only_pkg and only_pkg != "all":
         for repo in ("core", "extra"):
@@ -167,7 +167,7 @@ def compute_missing_arm64(only_pkg: str = "") -> list[tuple[str, str, Path]]:
             pb = PACKAGES_DIR / repo_name / name / "PKGBUILD"
             if not pb.is_file():
                 continue
-            if name not in arm_map or archive_needs_rebuild(arm_map[name]):
+            if name not in arm_map or (not only_missing and archive_needs_rebuild(arm_map[name])):
                 missing_map[name] = (repo_name, pb)
 
     ordered: list[tuple[str, str, Path]] = []
@@ -281,11 +281,12 @@ def main() -> None:
     parser.add_argument("--max-packages", type=int, default=0, help="Max packages to build in this run (0 = all)")
     parser.add_argument("--checkpoint-every", type=int, default=10, help="Commit & push every N built packages")
     parser.add_argument("--no-push", action="store_true", help="Build locally without git commit/push")
+    parser.add_argument("--only-missing", action="store_true", help="Only build packages that have no darwin_arm64 archive yet")
     args = parser.parse_args()
 
     env = get_arm64_env()
     gpg_bin = resolve_gpg()
-    queue = compute_missing_arm64(args.package)
+    queue = compute_missing_arm64(args.package, only_missing=args.only_missing)
     if args.max_packages > 0:
         queue = queue[: args.max_packages]
 

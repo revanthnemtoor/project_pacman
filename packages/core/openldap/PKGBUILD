@@ -43,15 +43,16 @@ build() {
     make depend
     if [[ "$(uname -m)" != "${_arch}" ]]; then
         # Pre-generate uctable.h with host compiler when cross-compiling so ./ucgendat does not execute arm64 binary
+        make -C libraries/liblutil CC="/usr/bin/cc" CFLAGS="-O2 -I../../include" AR="/usr/bin/ar" RANLIB="/usr/bin/ranlib"
         (
             cd libraries/liblunicode
             make .links
-            /usr/bin/cc -O2 -I../../include -I. -Iucdata ucdata/ucgendat.c ../../libraries/liblutil/ucstr.c -L/opt/pacman/lib -llber -o ucgendat_host 2>/dev/null || \
-            /usr/bin/cc -O2 -I../../include -I. -Iucdata ucdata/ucgendat.c -L/opt/pacman/lib -llber -o ucgendat_host
-            DYLD_LIBRARY_PATH="/opt/pacman/lib" ./ucgendat_host "$(pwd)/ucdata/UnicodeData.txt" -x "$(pwd)/ucdata/CompositionExclusions.txt"
-            cp -f uctable.h ucdata/uctable.h
+            /usr/bin/cc -O2 -I../../include -I. -Iucdata ucdata/ucgendat.c ../liblutil/liblutil.a -L/opt/pacman/lib -llber -o ucgendat_host
+            DYLD_LIBRARY_PATH="/opt/pacman/lib" ./ucgendat_host "$(pwd)/UnicodeData.txt" -x "$(pwd)/CompositionExclusions.txt"
+            [ -f uctable.h ] && [ ! -ef ucdata/uctable.h ] && cp -f uctable.h ucdata/uctable.h || true
             touch ucdata/uctable.h uctable.h
         )
+        make -C libraries/liblutil clean
     fi
     make -j"$(sysctl -n hw.ncpu)" SUBDIRS="include libraries clients"
 }

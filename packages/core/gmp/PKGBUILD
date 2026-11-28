@@ -14,6 +14,8 @@ build() {
     cd "$srcdir/gmp-${pkgver}"
     local _arch="x86_64"
     local _ldflag="-Wl,-ld_classic"
+    local _build="x86_64-apple-darwin"
+    [[ "$(uname -m)" == "arm64" ]] && _build="aarch64-apple-darwin"
     local _host="x86_64-apple-darwin"
     if [[ "$CARCH" == "darwin_arm64" ]]; then
         _arch="arm64"
@@ -25,8 +27,8 @@ build() {
     # never depend on an older/broken libgmp.10.dylib in /opt/pacman/lib.
     export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     export CONFIG_SHELL="/opt/pacman/bin/bash"
-    export CC="/usr/bin/clang ${_ldflag}"
-    export CXX="/usr/bin/clang++ ${_ldflag}"
+    export CC="/usr/bin/clang"
+    export CXX="/usr/bin/clang++"
     export ABI=64
     export CPPFLAGS="-isysroot ${_sdk}"
     export CFLAGS="-O2 -arch ${_arch} -isysroot ${_sdk}"
@@ -34,10 +36,10 @@ build() {
     export LDFLAGS="-arch ${_arch} ${_ldflag} -Wl,-rpath,/opt/pacman/lib -isysroot ${_sdk}"
 
     if [ ! -f Makefile ]; then
-        PATH="/usr/bin:/bin:/opt/pacman/bin:/usr/sbin:/sbin" /opt/pacman/bin/bash ./configure \
+        PATH="${WRAP_DIR:+${WRAP_DIR}:}/usr/bin:/bin:/opt/pacman/bin:/usr/sbin:/sbin" /opt/pacman/bin/bash ./configure \
             --prefix=/opt/pacman \
             --infodir=/opt/pacman/share/info \
-            --build="${_host}" \
+            --build="${_build}" \
             --host="${_host}" \
             --enable-cxx \
             --enable-shared \
@@ -46,6 +48,7 @@ build() {
 
     make -j"$(sysctl -n hw.ncpu)"
 
+    if [[ "$(uname -m)" == "${_arch}" ]]; then
     # Smoke-test newly built .libs/libgmp.10.dylib across 1-limb, 2-limb, and 800-limb integers
     /usr/bin/clang -I. -x c - -L.libs -lgmp -o gmp_smoke_test <<'EOF'
 #include <stdio.h>
@@ -71,6 +74,7 @@ int main(void) {
 EOF
     DYLD_LIBRARY_PATH="$PWD/.libs" ./gmp_smoke_test
     rm -f gmp_smoke_test
+    fi
 }
 
 package() {

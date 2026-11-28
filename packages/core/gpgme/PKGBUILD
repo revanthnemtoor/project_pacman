@@ -12,7 +12,8 @@ sha256sums=('SKIP')
 
 build() {
   local _sdk="$(xcrun --show-sdk-path)"
-  local _arch="$(uname -m)"
+  local _arch="x86_64"
+  [[ "${CARCH:-}" == "darwin_arm64" ]] && _arch="arm64"
   export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   export PKG_CONFIG_PATH="/opt/pacman/lib/pkgconfig"
   export CFLAGS="-O2 -I/opt/pacman/include -isysroot ${_sdk} -arch ${_arch}"

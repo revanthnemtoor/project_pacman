@@ -13,6 +13,11 @@ on:
         required: false
         default: "0"
         type: string
+      only_missing:
+        description: "Only build packages without an existing darwin_arm64 archive ('true' or 'false')"
+        required: false
+        default: "true"
+        type: string
   push:
     branches:
       - main
@@ -189,7 +194,12 @@ jobs:
         run: |
           PKG_ARG="${{ inputs.package || 'all' }}"
           MAX_ARG="${{ inputs.max_packages || '0' }}"
+          EXTRA_FLAGS="--only-missing"
+          if [ "${{ inputs.only_missing }}" = "false" ]; then
+            EXTRA_FLAGS=""
+          fi
           python3 scripts/ci_build_arm64.py \
             --package "$PKG_ARG" \
             --max-packages "$MAX_ARG" \
-            --checkpoint-every 10
+            $EXTRA_FLAGS \
+            --checkpoint-every 5
