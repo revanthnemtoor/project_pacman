@@ -1,14 +1,18 @@
-"""Non-destructive integrity tests for the active package repository and configs."""
+"""Non-destructive integrity and cryptographic verification tests for the repo."""
 
 from __future__ import annotations
 
-import shutil
+import gzip
+import os
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BSDTAR = "/opt/pacman/bin/bsdtar"
+GPG = "/opt/pacman/bin/gpg"
+SIGNING_KEY = "CEC5B78775CA4628"
 
 
 class RepoIntegrityTests(unittest.TestCase):
@@ -46,24 +50,67 @@ class RepoIntegrityTests(unittest.TestCase):
                     self.assertGreater(db_file.stat().st_size, 0)
                     self.assertGreater(sig_file.stat().st_size, 0)
 
-    def test_all_archives_signed_and_x86_64_have_mtree(self) -> None:
-        has_bsdtar = Path(BSDTAR).is_file() or shutil.which("bsdtar") is not None
-        self.assertTrue(has_bsdtar, "bsdtar not available to inspect .MTREE")
-        tar_bin = BSDTAR if Path(BSDTAR).is_file() else "bsdtar"
-
+    def test_x86_64_archives_have_valid_mtree_matching_payload(self) -> None:
+        self.assertTrue(Path(BSDTAR).is_file(), "bsdtar missing")
         for repo in ("core", "extra"):
-            pkgs = sorted((ROOT / repo).glob("*.pkg.tar.zst"))
-            self.assertGreater(len(pkgs), 0)
+            pkgs = sorted((ROOT / repo).glob("*-darwin_x86_64.pkg.tar.zst"))
+            self.assertGreater(len(pkgs), 100)
             for pkg in pkgs:
-                sig = pkg.with_name(pkg.name + ".sig")
-                self.assertTrue(sig.is_file(), f"Missing signature: {sig.name}")
-                self.assertGreater(sig.stat().st_size, 0, f"Empty signature: {sig.name}")
-                if pkg.name.endswith("-darwin_x86_64.pkg.tar.zst"):
-                    entries = subprocess.check_output(
-                        [tar_bin, "-tf", str(pkg)],
+                entries = subprocess.check_output(
+                    [BSDTAR, "-tf", str(pkg)],
+                    text=True,
+                ).splitlines()
+                self.assertIn(".MTREE", entries, f"Missing .MTREE in {repo}/{pkg.name}")
+                mtree_gz = subprocess.check_output(
+                    [BSDTAR, "-xOf", str(pkg), ".MTREE"],
+                )
+                mtree_txt = gzip.decompress(mtree_gz).decode("utf-8", errors="replace")
+                self.assertTrue(mtree_txt.startswith("#mtree"), f"Invalid .MTREE header in {pkg.name}")
+
+                payload_files = [e for e in entries if not e.startswith(".") and not e.endswith("/")]
+                if payload_files:
+                    sample = payload_files[0]
+                    self.assertIn(sample, mtree_txt, f"{sample} missing from .MTREE in {pkg.name}")
+
+    @unittest.skipUnless(
+        Path(GPG).is_file() and Path("/opt/pacman/etc/pacman.d/gnupg/pubring.gpg").is_file(),
+        "gpg or repo public key not available",
+    )
+    def test_cryptographic_signatures_verify_with_isolated_keyring(self) -> None:
+        # Export only the public signing key read-only into an isolated temp GNUPGHOME
+        pubkey = subprocess.check_output(
+            [
+                GPG, "--homedir", "/opt/pacman/etc/pacman.d/gnupg",
+                "--export", SIGNING_KEY,
+            ]
+        )
+        with tempfile.TemporaryDirectory(prefix="gpg_verify_") as tmp:
+            env = {**os.environ, "GNUPGHOME": tmp}
+            subprocess.run([GPG, "--batch", "--import"], input=pubkey, env=env, check=True, capture_output=True)
+
+            verify_targets: list[Path] = []
+            for repo in ("core", "extra"):
+                rdir = ROOT / repo
+                for arch in ("darwin_x86_64", "darwin_arm64"):
+                    verify_targets.append(rdir / f"{repo}-{arch}.db.tar.gz")
+                    verify_targets.append(rdir / f"{repo}-{arch}.files.tar.gz")
+            for name in ("pacman", "libgcrypt", "libksba", "base"):
+                verify_targets.extend(sorted((ROOT / "core").glob(f"{name}-*-darwin_x86_64.pkg.tar.zst")))
+            for name in ("prismlauncher", "cmark", "qrencode", "tomlplusplus", "fzf", "yazi"):
+                verify_targets.extend(sorted((ROOT / "extra").glob(f"{name}-*-darwin_x86_64.pkg.tar.zst")))
+
+            for artifact in verify_targets:
+                sig = artifact.with_name(artifact.name + ".sig")
+                with self.subTest(artifact=artifact.name):
+                    res = subprocess.run(
+                        [GPG, "--batch", "--status-fd=1", "--verify", str(sig), str(artifact)],
+                        env=env,
+                        capture_output=True,
                         text=True,
-                    ).splitlines()
-                    self.assertIn(".MTREE", entries, f"Missing .MTREE in {repo}/{pkg.name}")
+                    )
+                    self.assertEqual(res.returncode, 0, res.stderr)
+                    self.assertIn(f"VALIDSIG", res.stdout)
+                    self.assertIn(SIGNING_KEY, res.stdout)
 
     def test_prismlauncher_and_deps_present(self) -> None:
         for name in ("cmark", "qrencode", "tomlplusplus", "prismlauncher"):
