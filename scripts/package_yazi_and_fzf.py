@@ -112,13 +112,60 @@ def create_archive(pkg_name: str, pkg_ver: str, arch: str, desc: str, url: str,
     ]
     (stage_dir / ".BUILDINFO").write_text("\n".join(buildinfo) + "\n", encoding="utf-8")
 
-    # 3. Create tar archive and compress with zstd
-    tar_cmd = (
-        f"cd '{stage_dir}' && "
-        f"tar -cf - .PKGINFO .BUILDINFO opt | "
-        f"/opt/pacman/bin/zstd -19 -T0 -o '{out_pkg}'"
+    # 3. Generate .MTREE (matching makepkg) and create tar.zst archive
+    file_list = []
+    for p in sorted(stage_dir.rglob("*")):
+        rel = p.relative_to(stage_dir).as_posix()
+        if rel == ".MTREE":
+            continue
+        file_list.append(rel)
+    if ".PKGINFO" in file_list and ".BUILDINFO" in file_list:
+        ordered_files = [".BUILDINFO", ".PKGINFO"] + [f for f in file_list if f not in (".BUILDINFO", ".PKGINFO")]
+    else:
+        ordered_files = file_list
+
+    null_bytes = "\0".join(ordered_files).encode("utf-8") + b"\0"
+    mtree_proc = subprocess.run(
+        [
+            "/opt/pacman/bin/bsdtar",
+            "-cnf", "-",
+            "--format=mtree",
+            "--options=!all,use-set,type,uid,gid,mode,time,size,sha256,link",
+            "--null",
+            "--files-from", "-",
+            "--exclude", ".MTREE",
+        ],
+        cwd=str(stage_dir),
+        input=null_bytes,
+        capture_output=True,
+        check=True,
+        env={**os.environ, "LANG": "C"},
     )
-    subprocess.run(tar_cmd, shell=True, check=True)
+    import gzip as _gzip
+    (stage_dir / ".MTREE").write_bytes(_gzip.compress(mtree_proc.stdout, mtime=0))
+
+    archive_files = [".BUILDINFO", ".MTREE", ".PKGINFO"] + [f for f in ordered_files if f not in (".BUILDINFO", ".PKGINFO")]
+    archive_bytes = "\0".join(archive_files).encode("utf-8") + b"\0"
+    tar_proc = subprocess.run(
+        [
+            "/opt/pacman/bin/bsdtar",
+            "--no-fflags",
+            "--no-read-sparse",
+            "-cnf", "-",
+            "--null",
+            "--files-from", "-",
+        ],
+        cwd=str(stage_dir),
+        input=archive_bytes,
+        capture_output=True,
+        check=True,
+        env={**os.environ, "LANG": "C"},
+    )
+    subprocess.run(
+        ["/opt/pacman/bin/zstd", "-19", "-T0", "-q", "-f", "-o", str(out_pkg)],
+        input=tar_proc.stdout,
+        check=True,
+    )
     sign_package(out_pkg)
     return out_pkg
 

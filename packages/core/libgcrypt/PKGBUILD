@@ -1,6 +1,6 @@
 # Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
 pkgname=libgcrypt
-pkgver=1.11.0
+pkgver=1.12.0
 pkgrel=1
 pkgdesc="General purpose cryptographic library based on the code from GnuPG"
 arch=('darwin_x86_64' 'darwin_arm64')

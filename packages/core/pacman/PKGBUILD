@@ -28,7 +28,7 @@ build() {
     -Dpkg-ext=.pkg.tar.zst \
     -Dcrypto=openssl \
     -Ddoc=disabled \
-    -Dgpgme=disabled
+    -Dgpgme=enabled
 
   ninja -C "build_${_arch}"
 }

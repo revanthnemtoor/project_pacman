@@ -1,7 +1,7 @@
 # Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
 pkgname=libksba
 pkgver=1.6.7
-pkgrel=1
+pkgrel=2
 pkgdesc="Library for working with X.509 certificates, CMS data and related objects"
 arch=('darwin_x86_64' 'darwin_arm64')
 url="https://www.gnupg.org/related_software/libksba/"

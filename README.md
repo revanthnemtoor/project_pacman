@@ -244,7 +244,7 @@ CheckSpace
 ParallelDownloads = 5
 
 SigLevel    = Required DatabaseOptional
-LocalFileSigLevel = Optional
+LocalFileSigLevel = Required
 RemoteFileSigLevel = Required
 
 NoExtract   = opt/pacman/share/info/dir
