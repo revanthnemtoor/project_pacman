@@ -17,24 +17,130 @@ build() {
     [[ "$CARCH" == "darwin_arm64" ]] && _arch="arm64"
     local _sdk="$(xcrun --show-sdk-path)"
     export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    export LC_ALL=C LANG=C
+    unset LC_CTYPE LC_COLLATE LC_MESSAGES LC_MONETARY LC_NUMERIC LC_TIME
 
-    ./Configure -des \
-        -Dprefix=/opt/pacman \
-        -Dvendorprefix=/opt/pacman \
-        -Dman1dir=/opt/pacman/share/man/man1 \
-        -Dman3dir=/opt/pacman/share/man/man3 \
-        -Dusethreads \
-        -Duseshrplib \
-        -Dcc="/usr/bin/clang" \
-        -Dccflags="-O2 -arch ${_arch} -I/opt/pacman/include -isysroot ${_sdk}" \
-        -Dldflags="-arch ${_arch} -L/opt/pacman/lib -Wl,-rpath,/opt/pacman/lib -isysroot ${_sdk}" \
-        -Dlddlflags="-bundle -undefined dynamic_lookup -arch ${_arch} -L/opt/pacman/lib -Wl,-rpath,/opt/pacman/lib -isysroot ${_sdk}"
+    if [[ "$(uname -m)" != "${_arch}" && "${_arch}" == "arm64" ]]; then
+        local _pc="perl-cross-1.6.1.tar.gz"
+        curl -fsSL -o "${srcdir}/${_pc}" "https://github.com/arsv/perl-cross/releases/download/1.6.1/${_pc}"
+        bsdtar --strip-components=1 -xf "${srcdir}/${_pc}" -C "$srcdir/perl-${pkgver}"
+        python3 - <<'PYEOF'
+from pathlib import Path
+p = Path("cnf/configure_type.sh")
+t = p.read_text()
+old = """\ttry_start
+\ttry_includes $3
+\ttry_add "$2 foo;"
+
+\tif not try_compile; then
+\t\tdefine $1 'undef'
+\t\tresult 'missing'
+\t\treturn
+\tfi
+
+\tif not try_readelf --syms > try.out 2>>$cfglog; then
+\t\tresult 'unknown'
+\t\tdie "Cannot determine sizeof($2), use -D${1}size="
+\t\treturn
+\tfi
+
+\tresult=`grep foo try.out | sed -r -e 's/.*: [0-9]+ +//' -e 's/ .*//' -e 's/^0+//g'`"""
+new = """\ttry_start
+\ttry_includes $3
+\ttry_add "$2 foo;"
+
+\tif not try_compile; then
+\t\tdefine $1 'undef'
+\t\tresult 'missing'
+\t\treturn
+\tfi
+
+\tresult=""
+\tfor _sz in 1 2 4 8 16 32; do
+\t\ttry_start
+\t\ttry_includes $3
+\t\ttry_add "_Static_assert(sizeof($2) == $_sz, \\"sz\\");"
+\t\tif try_compile; then
+\t\t\tresult=$_sz
+\t\t\tbreak
+\t\tfi
+\tdone"""
+assert old in t, "checksize block not found"
+p.write_text(t.replace(old, new, 1))
+
+pt = Path("cnf/configure_tool.sh")
+tt = pt.read_text()
+tt = tt.replace('whichprog readelf READELF readelf || die "Cannot find readelf"', 'readelf=/usr/bin/true')
+tt = tt.replace('whichprog objdump OBJDUMP objdump || die "Cannot find objdump"', 'objdump=/usr/bin/objdump')
+tt = tt.replace(
+    '*-netbsd*)',
+    '*-darwin*)\n\t\t\tdefine osname "darwin"\n\t\t\tresult "Darwin"\n\t\t\t;;\n\t\t*-netbsd*)',
+    1,
+)
+tt = tt.replace(" -E -P'", " -E'").replace(' -E -P"', ' -E"')
+pt.write_text(tt)
+
+ps = Path("cnf/configure_type_sel.sh")
+ts = ps.read_text()
+old_bo = "\tif [ -n \"$bo\" ]; then"
+new_bo = "\tif [ -z \"$bo\" ]; then if [ \"$uvsize\" = 8 ]; then bo='12345678'; else bo='1234'; fi; fi\n\tif [ -n \"$bo\" ]; then"
+assert old_bo in ts, "byteorder check block not found"
+ps.write_text(ts.replace(old_bo, new_bo, 1))
+PYEOF
+        ./configure \
+            --target=aarch64-apple-darwin \
+            --prefix=/opt/pacman \
+            -Dvendorprefix=/opt/pacman \
+            -Dman1dir=/opt/pacman/share/man/man1 \
+            -Dman3dir=/opt/pacman/share/man/man3 \
+            -Dusethreads \
+            -Duseshrplib \
+            -Dlibperl=libperl.dylib \
+            -Darchname=darwin-thread-multi-2level \
+            -Dosname=darwin \
+            -Dso=dylib \
+            -Ddlext=bundle \
+            -Dbyteorder=12345678 \
+            -Dd_nanosleep=define \
+            --host-cc="${CC_FOR_BUILD:-/usr/bin/cc}" \
+            -Dcc="${CC:-/usr/bin/clang}" \
+            -Dccdlflags=" " \
+            -Dcpprun="${CC:-/usr/bin/clang} -E" \
+            -Dcppstdin="${CC:-/usr/bin/clang} -E" \
+            -Dccflags="-O2 -arch ${_arch} -I/opt/pacman/include -isysroot ${_sdk}" \
+            -Dldflags="-arch ${_arch} -L/opt/pacman/lib -Wl,-rpath,/opt/pacman/lib -isysroot ${_sdk}" \
+            -Dlddlflags="-bundle -undefined dynamic_lookup -arch ${_arch} -L/opt/pacman/lib -Wl,-rpath,/opt/pacman/lib -isysroot ${_sdk}"
+        /usr/bin/sed -i '' 's/-Wl,-E//g' Makefile config.sh xconfig.sh 2>/dev/null || true
+        /usr/bin/sed -i '' -E 's|^# +HAS_NANOSLEEP|#define HAS_NANOSLEEP|' xconfig.h config.h 2>/dev/null || true
+        python3 -c '
+p = "Makefile"
+t = open(p).read()
+old = "\t$(CC) $(LDDLFLAGS) -o $@ $(filter %$o,$^) $(LIBS)"
+new = "\t$(CC) -dynamiclib -install_name $(archlib)/CORE/libperl.dylib -arch arm64 -L/opt/pacman/lib -Wl,-rpath,/opt/pacman/lib -Wl,-undefined,dynamic_lookup -o $@ $(filter %$o,$^) $(LIBS)"
+assert old in t
+open(p, "w").write(t.replace(old, new, 1))
+'
+    else
+        ./Configure -des \
+            -Dprefix=/opt/pacman \
+            -Dvendorprefix=/opt/pacman \
+            -Dman1dir=/opt/pacman/share/man/man1 \
+            -Dman3dir=/opt/pacman/share/man/man3 \
+            -Dusethreads \
+            -Duseshrplib \
+            -Dcc="/usr/bin/clang" \
+            -Dccflags="-O2 -arch ${_arch} -I/opt/pacman/include -isysroot ${_sdk}" \
+            -Dldflags="-arch ${_arch} -L/opt/pacman/lib -Wl,-rpath,/opt/pacman/lib -isysroot ${_sdk}" \
+            -Dlddlflags="-bundle -undefined dynamic_lookup -arch ${_arch} -L/opt/pacman/lib -Wl,-rpath,/opt/pacman/lib -isysroot ${_sdk}"
+    fi
 
     make -j"$(sysctl -n hw.ncpu)"
 }
 
 package() {
     cd "$srcdir/perl-${pkgver}"
+    export LC_ALL=C LANG=C
+    unset LC_CTYPE LC_COLLATE LC_MESSAGES LC_MONETARY LC_NUMERIC LC_TIME
     make DESTDIR="$pkgdir" install
     chmod -R u+w "$pkgdir/opt/pacman" 2>/dev/null || true
     install -Dm644 Copying "$pkgdir/opt/pacman/share/licenses/$pkgname/Copying"

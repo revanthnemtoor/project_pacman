@@ -25,7 +25,22 @@ build() {
     export CXXFLAGS="-O2 -arch ${_arch} -std=c++17 -isysroot ${_sdk}"
     export LDFLAGS="-arch ${_arch} -L/opt/pacman/lib -Wl,-rpath,/opt/pacman/lib -headerpad_max_install_names -isysroot ${_sdk}"
 
+    local _cross_flags=()
+    if [[ "$(uname -m)" != "${_arch}" && "${_arch}" == "arm64" ]]; then
+        mkdir -p "$srcdir/icu-host-build"
+        (
+            cd "$srcdir/icu-host-build"
+            env -i PATH="/opt/pacman/bin:/usr/bin:/bin" CC="${CC_FOR_BUILD:-clang}" CXX="${CXX_FOR_BUILD:-clang++}" \
+                CFLAGS="-O2 -isysroot ${_sdk}" CXXFLAGS="-O2 -std=c++17 -isysroot ${_sdk}" \
+                LDFLAGS="-isysroot ${_sdk}" \
+                "$srcdir/icu/source/configure" --disable-samples --disable-tests
+            env -i PATH="/opt/pacman/bin:/usr/bin:/bin" make -j"$(sysctl -n hw.ncpu)"
+        )
+        _cross_flags=(--build=x86_64-apple-darwin24.0.0 --host=aarch64-apple-darwin24.0.0 --with-cross-build="$srcdir/icu-host-build")
+    fi
+
     ./configure \
+        "${_cross_flags[@]}" \
         --prefix=/opt/pacman \
         --mandir=/opt/pacman/share/man \
         --enable-rpath \

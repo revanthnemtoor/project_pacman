@@ -27,6 +27,11 @@ build() {
     export LDFLAGS="-arch ${_arch} -L/opt/pacman/lib -Wl,-rpath,/opt/pacman/lib -isysroot ${_sdk}"
     export GUILE_JIT_THRESHOLD=-1
     ulimit -s 65520 2>/dev/null || true
+    if [[ "$(uname -m)" != "${_arch}" && -x /opt/pacman/bin/guile ]]; then
+        export GUILE_FOR_BUILD="/opt/pacman/bin/guile"
+        export CC_FOR_BUILD="${CC_FOR_BUILD:-/usr/bin/cc}"
+        export CCLD_FOR_BUILD="${CC_FOR_BUILD:-/usr/bin/cc}"
+    fi
 
     if [ ! -f config.status ]; then
         ./configure \

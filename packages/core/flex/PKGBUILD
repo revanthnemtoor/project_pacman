@@ -25,7 +25,7 @@ build() {
     export LDFLAGS="-arch ${_arch} -L/opt/pacman/lib -Wl,-rpath,/opt/pacman/lib -Wl,-undefined,dynamic_lookup -isysroot ${_sdk}"
     touch src/scan.c 2>/dev/null || true
 
-    ./configure \
+    ac_cv_func_reallocarray=no ./configure \
         --prefix=/opt/pacman \
         --mandir=/opt/pacman/share/man \
         --infodir=/opt/pacman/share/info \

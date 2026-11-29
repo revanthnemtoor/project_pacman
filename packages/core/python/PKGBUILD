@@ -27,7 +27,21 @@ build() {
     export CFLAGS="-O2 -arch ${_arch} -I/opt/pacman/include -I/opt/pacman/include/ncursesw -isysroot ${_sdk}"
     export LDFLAGS="-arch ${_arch} -L/opt/pacman/lib -Wl,-rpath,/opt/pacman/lib -isysroot ${_sdk}"
 
+    local _cross_flags=()
+    if [[ "$(uname -m)" != "${_arch}" && "${_arch}" == "arm64" ]]; then
+        python3 -c '
+p = "configure"
+t = open(p).read()
+t = t.replace("\t*-apple-ios*)\n\t\tac_sys_system=iOS\n\t\t;;", "\t*-apple-darwin*)\n\t\tac_sys_system=Darwin\n\t\t;;\n\t*-apple-ios*)\n\t\tac_sys_system=iOS\n\t\t;;", 1)
+t = t.replace("\tac_sys_release=\n", "\tif test \"$ac_sys_system\" = \"Darwin\"; then ac_sys_release=24.6.0; else ac_sys_release=; fi\n", 1)
+t = t.replace("\t*-apple-ios*)\n\t\t_host_os=", "\t*-apple-darwin*)\n\t\t_host_ident=\"15.0-$host_cpu\"\n\t\t;;\n\t*-apple-ios*)\n\t\t_host_os=", 1)
+open(p, "w").write(t)
+'
+        _cross_flags=(--build=x86_64-apple-darwin24.0.0 --host=aarch64-apple-darwin24.0.0 --with-build-python=/opt/pacman/bin/python3 ac_cv_buggy_getaddrinfo=no ac_cv_file__dev_ptmx=yes ac_cv_file__dev_ptc=no)
+    fi
+
     ./configure \
+        "${_cross_flags[@]}" \
         --prefix=/opt/pacman \
         --mandir=/opt/pacman/share/man \
         --enable-shared \

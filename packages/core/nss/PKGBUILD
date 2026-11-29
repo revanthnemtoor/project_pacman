@@ -26,7 +26,14 @@ build() {
     export CXX="/usr/bin/clang++"
     export CCC="$CXX"
 
+    local _cross_flags=()
+    if [[ "$(uname -m)" != "${_arch}" && "${_arch}" == "arm64" ]]; then
+        /usr/bin/sed -i '' 's/ifeq (arm,\$(CPU_ARCH))/ifneq (,$(filter arm aarch64 arm64,$(CPU_ARCH)))/' coreconf/Darwin.mk
+        _cross_flags=(CROSS_COMPILE=1 OS_TEST="arm64" NATIVE_CC="${CC_FOR_BUILD:-/usr/bin/cc}" NATIVE_FLAGS="-O2")
+    fi
+
     make -j1 \
+        "${_cross_flags[@]}" \
         BUILD_OPT=1 \
         USE_64=1 \
         CPU_ARCH="${_cpu}" \

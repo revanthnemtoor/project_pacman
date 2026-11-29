@@ -13,9 +13,9 @@ sha256sums=('SKIP')
 build() {
   export PATH="/opt/pacman/bin:/opt/homebrew/bin:/opt/homebrew/opt/gettext/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   export PKG_CONFIG_PATH="/opt/pacman/lib/pkgconfig:/opt/pacman/share/pkgconfig"
-  export CPPFLAGS="-I/opt/pacman/include"
-  export CFLAGS="-O2 -I/opt/pacman/include"
-  export CXXFLAGS="-O2 -I/opt/pacman/include"
+  export CPPFLAGS="-I."
+  export CFLAGS="-O2 -I."
+  export CXXFLAGS="-O2 -I."
   export LDFLAGS="-L/opt/pacman/lib -Wl,-rpath,/opt/pacman/lib"
   local _jobs
   _jobs="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
@@ -27,7 +27,8 @@ build() {
     CC="${CC:-/usr/bin/clang}" \
     UNAME_M="${_uname_m}" \
     CURL_CONFIG="${CURL_CONFIG:-/opt/pacman/bin/curl-config}" \
-    CFLAGS="-O2" \
+    CPPFLAGS="-I." \
+    CFLAGS="-O2 -I." \
     LDFLAGS="-Wl,-rpath,/opt/pacman/lib -lintl -liconv" \
     CURLDIR=/opt/pacman \
     OPENSSLDIR=/opt/pacman \
@@ -38,14 +39,25 @@ build() {
     NO_TCLTK=YesPlease \
     NO_PERL=YesPlease \
     NO_PYTHON=YesPlease \
+    NO_FINK=YesPlease \
+    NO_DARWIN_PORTS=YesPlease \
     INSTALL_SYMLINKS=1 \
     ICONV_OMITS_BOM=No \
     -j"${_jobs}" all
 }
 
 package() {
+  local _uname_m
+  _uname_m="$(uname -m)"
+  [[ "${CARCH:-}" == "darwin_arm64" ]] && _uname_m="arm64"
   cd "${srcdir}/git-${pkgver}"
   make prefix=/opt/pacman \
+    CC="${CC:-/usr/bin/clang}" \
+    UNAME_M="${_uname_m}" \
+    CURL_CONFIG="${CURL_CONFIG:-/opt/pacman/bin/curl-config}" \
+    CPPFLAGS="-I." \
+    CFLAGS="-O2 -I." \
+    LDFLAGS="-Wl,-rpath,/opt/pacman/lib -lintl -liconv" \
     CURLDIR=/opt/pacman \
     OPENSSLDIR=/opt/pacman \
     EXPATDIR=/opt/pacman \
@@ -55,7 +67,10 @@ package() {
     NO_TCLTK=YesPlease \
     NO_PERL=YesPlease \
     NO_PYTHON=YesPlease \
+    NO_FINK=YesPlease \
+    NO_DARWIN_PORTS=YesPlease \
     INSTALL_SYMLINKS=1 \
+    ICONV_OMITS_BOM=No \
     DESTDIR="${pkgdir}" install
   if [ -d "${pkgdir}/opt/pacman" ]; then
     find "${pkgdir}/opt/pacman" -type f \( -perm -111 -o -name "*.dylib" -o -name "*.so" \) -print0 2>/dev/null | while IFS= read -r -d '' f; do

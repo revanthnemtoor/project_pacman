@@ -15,6 +15,7 @@ build() {
   _cmake="$(PATH="/opt/pacman/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" command -v cmake)"
   export PATH="/opt/pacman/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
   cd "${srcdir}/fish-${pkgver}"
+  /usr/bin/sed -i '' 's/install(SCRIPT CODE/install(CODE/g' cmake/Install.cmake 2>/dev/null || true
   "${_cmake}" -B _build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/pacman -DCMAKE_PREFIX_PATH=/opt/pacman
   "${_cmake}" --build _build -j "$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
 }

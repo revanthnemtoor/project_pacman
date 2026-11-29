@@ -112,7 +112,7 @@ if has_version_only:
         sys.exit(0)
     os.execv(real, [real] + args)
 
-out = ["-arch", "arm64", "-isysroot", sdk, "-mmacosx-version-min=15.0", f"-I{{sysroot_opt}}/include"]
+out = ["-arch", "arm64", "-isysroot", sdk, "-mmacosx-version-min=15.0"]
 if not is_compile_only:
     out.append(f"-L{{sysroot_opt}}/lib")
 
@@ -139,7 +139,7 @@ while i < len(args):
         i += 1
         continue
     if a == "-I/opt/pacman/include":
-        out.append(f"-I{{sysroot_opt}}/include")
+        out.extend(["-isystem", f"{{sysroot_opt}}/include"])
     elif a.startswith("-I/opt/pacman/"):
         out.append("-I" + a[2:].replace("/opt/pacman/", f"{{sysroot_opt}}/", 1))
     elif a == "-L/opt/pacman/lib":
@@ -156,6 +156,8 @@ while i < len(args):
     else:
         out.append(a)
     i += 1
+
+out.extend(["-isystem", f"{{sysroot_opt}}/include"])
 
 if not is_compile_only:
     out.extend(["-Wl,-rpath,/opt/pacman/lib", "-Wl,-headerpad_max_install_names"])
@@ -227,11 +229,20 @@ if not is_subcmd:
         "-DCMAKE_C_COMPILER={WRAP_DIR}/arm64-clang",
         "-DCMAKE_CXX_COMPILER={WRAP_DIR}/arm64-clang++",
         "-DCMAKE_AR=/usr/bin/ar",
+        "-DCMAKE_C_COMPILER_AR=/usr/bin/ar",
+        "-DCMAKE_CXX_COMPILER_AR=/usr/bin/ar",
         "-DCMAKE_RANLIB=/usr/bin/ranlib",
+        "-DCMAKE_C_COMPILER_RANLIB=/usr/bin/ranlib",
+        "-DCMAKE_CXX_COMPILER_RANLIB=/usr/bin/ranlib",
         "-DCMAKE_STRIP=/usr/bin/strip",
         "-DCMAKE_NM=/usr/bin/nm",
         "-DCMAKE_LINKER=/usr/bin/ld",
         "-DCMAKE_INSTALL_NAME_TOOL=/usr/bin/install_name_tool",
+        "-DGETTEXT_MSGFMT_EXECUTABLE=/opt/pacman/bin/msgfmt",
+        "-DGETTEXT_MSGMERGE_EXECUTABLE=/opt/pacman/bin/msgmerge",
+        "-DRust_CARGO_TARGET=aarch64-apple-darwin",
+        "-DRust_CARGO={WRAP_DIR}/cargo",
+        "-DRust_COMPILER={WRAP_DIR}/rustc",
         f"-DCMAKE_PREFIX_PATH={{sysroot_opt}}",
         f"-DCMAKE_FIND_ROOT_PATH={{sysroot_opt}};{{sdk}}",
         "-DCMAKE_FIND_ROOT_PATH_MODE_PROGRAM=NEVER",
@@ -404,27 +415,41 @@ def patch_pkgbuild_for_xcompile(src_pb: Path, pkgname: str) -> str:
         ("=/usr/bin/clang", f"={WRAP_DIR}/arm64-clang"),
         ('"/opt/pacman/bin/pkg-config"', f'"{WRAP_DIR}/pkg-config"'),
         ('"/opt/pacman/bin/cmake"', f'"{WRAP_DIR}/cmake"'),
+        ("/opt/pacman/bin/cmake ", f"{WRAP_DIR}/cmake "),
         ('"/opt/pacman/bin/meson"', f'"{WRAP_DIR}/meson"'),
+        ("/opt/pacman/bin/meson ", f"{WRAP_DIR}/meson "),
         ('"/opt/pacman/bin/cargo"', f'"{WRAP_DIR}/cargo"'),
+        ("/opt/pacman/bin/cargo ", f"{WRAP_DIR}/cargo "),
         ("for _cg in /opt/pacman/bin/cargo", f"for _cg in {WRAP_DIR}/cargo"),
         ("for _c in /opt/pacman/bin/cmake", f"for _c in {WRAP_DIR}/cmake"),
         ("for _m in /opt/pacman/bin/meson", f"for _m in {WRAP_DIR}/meson"),
         ("for _g in /opt/pacman/bin/go", f"for _g in {WRAP_DIR}/go"),
         ('export PATH="', f'export PATH="{WRAP_DIR}:'),
+        ('PATH="/opt/pacman/bin:', f'PATH="{WRAP_DIR}:/opt/pacman/bin:'),
         ("/opt/pacman/bin/gpg-error-config", f"{WRAP_DIR}/gpg-error-config"),
         ("/opt/pacman/bin/libgcrypt-config", f"{WRAP_DIR}/libgcrypt-config"),
         ("/opt/pacman/bin/libassuan-config", f"{WRAP_DIR}/libassuan-config"),
         ("/opt/pacman/bin/ksba-config", f"{WRAP_DIR}/ksba-config"),
         ("/opt/pacman/bin/npth-config", f"{WRAP_DIR}/npth-config"),
         ("/opt/pacman/bin/curl-config", f"{WRAP_DIR}/curl-config"),
+        ("--with-libgpg-error-prefix=/opt/pacman", f"--with-libgpg-error-prefix={SYSROOT}/opt/pacman"),
+        ("--with-libassuan-prefix=/opt/pacman", f"--with-libassuan-prefix={SYSROOT}/opt/pacman"),
         ("--with-gmp=/opt/pacman", f"--with-gmp={SYSROOT}/opt/pacman"),
         ("--with-mpfr=/opt/pacman", f"--with-mpfr={SYSROOT}/opt/pacman"),
         ("--with-libunistring-prefix=/opt/pacman", f"--with-libunistring-prefix={SYSROOT}/opt/pacman"),
+        ("--with-libgmp-prefix=/opt/pacman", f"--with-libgmp-prefix={SYSROOT}/opt/pacman"),
+        ("--with-libreadline-prefix=/opt/pacman", f"--with-libreadline-prefix={SYSROOT}/opt/pacman"),
+        ("--with-openssl=/opt/pacman", f"--with-openssl={SYSROOT}/opt/pacman"),
         ("--with-ssl-dir=/opt/pacman", f"--with-ssl-dir={SYSROOT}/opt/pacman"),
         ("--with-libedit=/opt/pacman", f"--with-libedit={SYSROOT}/opt/pacman"),
         ("--with-ldns=/opt/pacman", f"--with-ldns={SYSROOT}/opt/pacman"),
         ("--with-kerberos5=/opt/pacman", f"--with-kerberos5={SYSROOT}/opt/pacman"),
         ("--with-zlib=/opt/pacman", f"--with-zlib={SYSROOT}/opt/pacman"),
+        ('SQLITE_INCLUDE_DIR="/opt/pacman/include"', f'SQLITE_INCLUDE_DIR="{SYSROOT}/opt/pacman/include"'),
+        ('SQLITE_LIB_DIR="/opt/pacman/lib"', f'SQLITE_LIB_DIR="{SYSROOT}/opt/pacman/lib"'),
+        ('NSPR_INCLUDE_DIR="/opt/pacman/include/nspr"', f'NSPR_INCLUDE_DIR="{SYSROOT}/opt/pacman/include/nspr"'),
+        ('NSPR_LIB_DIR="/opt/pacman/lib"', f'NSPR_LIB_DIR="{SYSROOT}/opt/pacman/lib"'),
+        ('ZLIB_LIBS="-L/opt/pacman/lib -lz"', f'ZLIB_LIBS="-L{SYSROOT}/opt/pacman/lib -lz"'),
         ("CURLDIR=/opt/pacman", f"CURLDIR={SYSROOT}/opt/pacman"),
         ("OPENSSLDIR=/opt/pacman", f"OPENSSLDIR={SYSROOT}/opt/pacman"),
         ("EXPATDIR=/opt/pacman", f"EXPATDIR={SYSROOT}/opt/pacman"),
@@ -569,6 +594,13 @@ def build_one(repo: str, pkgname: str, src_pb: Path) -> Path:
     env["cross_compiling"] = "yes"
     env["ac_cv_func_malloc_0_nonnull"] = "yes"
     env["ac_cv_func_realloc_0_nonnull"] = "yes"
+    env["RUSTUP_HOME"] = str(TC_DIR / "rustup")
+    env["CARGO_HOME"] = str(TC_DIR / "cargo")
+    env["CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER"] = f"{WRAP_DIR}/arm64-clang"
+    env["CC_aarch64_apple_darwin"] = f"{WRAP_DIR}/arm64-clang"
+    env["CXX_aarch64_apple_darwin"] = f"{WRAP_DIR}/arm64-clang++"
+    env["AR_aarch64_apple_darwin"] = "/usr/bin/ar"
+    env["PKG_CONFIG_ALLOW_CROSS"] = "1"
 
     res = subprocess.run(
         [MAKEPKG_BIN, "--config", str(MAKEDIR_CFG), "-f", "-C", "--noconfirm", "--nodeps"],

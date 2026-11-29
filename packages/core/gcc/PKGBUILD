@@ -41,7 +41,8 @@ build() {
     cd "$srcdir/build"
     local _darwin_ver="$(uname -r | cut -d. -f1)"
     local _sdk_path="$(xcrun --show-sdk-path)"
-    local _triple="x86_64-apple-darwin${_darwin_ver}"
+    local _build_triple="$(uname -m)-apple-darwin${_darwin_ver}"
+    local _triple="${_build_triple}"
     local _pkgver_label="Arch Darwin x86_64"
     if [[ "$CARCH" == "darwin_arm64" ]]; then
         _triple="aarch64-apple-darwin${_darwin_ver}"
@@ -49,6 +50,108 @@ build() {
     fi
 
     export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    if [[ "$(uname -m)" != "arm64" && "$CARCH" == "darwin_arm64" ]]; then
+        local _cross_pfx="/tmp/arm64_toolchain/gcc_cross"
+        local _cross_bin="${_cross_pfx}/bin"
+        mkdir -p "${_cross_bin}"
+        cat > "${_cross_bin}/${_triple}-as" << 'WEOF'
+#!/bin/sh
+exec /usr/bin/as -arch arm64 "$@"
+WEOF
+        cat > "${_cross_bin}/${_triple}-ld" << 'WEOF'
+#!/bin/sh
+exec /usr/bin/ld "$@"
+WEOF
+        for _t in ar ranlib nm strip dsymutil lipo; do
+            printf '#!/bin/sh\nexec /usr/bin/%s "$@"\n' "$_t" > "${_cross_bin}/${_triple}-${_t}"
+        done
+        chmod 755 "${_cross_bin}/${_triple}-"*
+
+        if [[ ! -x "${_cross_pfx}/bin/${_triple}-g++" ]]; then
+            local _cb="/tmp/arm64_toolchain/gcc_cross_build"
+            rm -rf "${_cb}" && mkdir -p "${_cb}"
+            (
+                cd "${_cb}"
+                env -i PATH="${_cross_bin}:/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+                    SDKROOT="${_sdk_path}" MACOSX_DEPLOYMENT_TARGET=15.0 \
+                    CC="${CC_FOR_BUILD:-/usr/bin/clang}" CXX="${CXX_FOR_BUILD:-/usr/bin/clang++}" \
+                    CFLAGS="-O2" CXXFLAGS="-O2" \
+                    AS_FOR_TARGET="${_cross_bin}/${_triple}-as" \
+                    LD_FOR_TARGET="${_cross_bin}/${_triple}-ld" \
+                    AR_FOR_TARGET="/usr/bin/ar" RANLIB_FOR_TARGET="/usr/bin/ranlib" \
+                    NM_FOR_TARGET="/usr/bin/nm" STRIP_FOR_TARGET="/usr/bin/strip" \
+                    LIPO_FOR_TARGET="/usr/bin/lipo" DSYMUTIL_FOR_TARGET="/usr/bin/dsymutil" \
+                    "$srcdir/gcc-$pkgver/configure" \
+                        --prefix="${_cross_pfx}" \
+                        --build="${_build_triple}" \
+                        --host="${_build_triple}" \
+                        --target="${_triple}" \
+                        --with-sysroot="${_sdk_path}" \
+                        --with-native-system-header-dir=/usr/include \
+                        --with-as="${_cross_bin}/${_triple}-as" \
+                        --with-ld="${_cross_bin}/${_triple}-ld" \
+                        --enable-languages=c,c++,lto \
+                        --disable-multilib \
+                        --disable-nls \
+                        --disable-bootstrap \
+                        --enable-checking=release \
+                        --with-system-zlib
+                env -i PATH="${_cross_bin}:/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+                    SDKROOT="${_sdk_path}" MACOSX_DEPLOYMENT_TARGET=15.0 \
+                    make -j"$(sysctl -n hw.ncpu)" all-gcc all-target-libgcc all-target-libstdc++-v3
+                env -i PATH="${_cross_bin}:/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+                    SDKROOT="${_sdk_path}" MACOSX_DEPLOYMENT_TARGET=15.0 \
+                    make install-gcc install-target-libgcc install-target-libstdc++-v3
+            )
+            rm -rf "${_cb}"
+        fi
+        # Keep only static libstdc++.a in gcc_cross so Stage 2 libstdc++.6.dylib never links against Stage 1 dylib of same install_name
+        rm -f "${_cross_pfx}/${_triple}/lib/libstdc++."*.dylib "${_cross_pfx}/${_triple}/lib/libstdc++.dylib" 2>/dev/null || true
+
+        export PATH="${_cross_bin}:${PATH}"
+        export CC_FOR_BUILD="${CC_FOR_BUILD:-/usr/bin/clang}"
+        export CXX_FOR_BUILD="${CXX_FOR_BUILD:-/usr/bin/clang++}"
+        export CFLAGS_FOR_BUILD="-O2"
+        export CXXFLAGS_FOR_BUILD="-O2"
+        export LDFLAGS_FOR_BUILD=""
+        export CC_FOR_TARGET="${_cross_bin}/${_triple}-gcc"
+        export CXX_FOR_TARGET="${_cross_bin}/${_triple}-g++"
+        export GCC_FOR_TARGET="${_cross_bin}/${_triple}-gcc"
+        export AS_FOR_TARGET="${_cross_bin}/${_triple}-as"
+        export LD_FOR_TARGET="${_cross_bin}/${_triple}-ld"
+        export AR_FOR_TARGET="/usr/bin/ar"
+        export RANLIB_FOR_TARGET="/usr/bin/ranlib"
+        export NM_FOR_TARGET="/usr/bin/nm"
+        export STRIP_FOR_TARGET="/usr/bin/strip"
+        export LIPO_FOR_TARGET="/usr/bin/lipo"
+        export DSYMUTIL_FOR_TARGET="/usr/bin/dsymutil"
+        export CFLAGS="-O2"
+        export CXXFLAGS="-O2"
+        export LDFLAGS="-Wl,-rpath,/opt/pacman/lib"
+        if [[ ! -f Makefile ]]; then
+            "$srcdir/gcc-$pkgver/configure" \
+                --prefix=/opt/pacman \
+                --build="${_build_triple}" \
+                --host="${_triple}" \
+                --target="${_triple}" \
+                --with-sysroot="${_sdk_path}" \
+                --with-build-sysroot="${_sdk_path}" \
+                --with-native-system-header-dir=/usr/include \
+                --with-as=/usr/bin/as \
+                --with-ld=/usr/bin/ld \
+                --enable-languages=c,c++,lto \
+                --disable-multilib \
+                --disable-nls \
+                --disable-bootstrap \
+                --enable-checking=release \
+                --with-pkgversion="${_pkgver_label}" \
+                --with-system-zlib \
+                --with-zstd=no
+        fi
+        make -j"$(sysctl -n hw.ncpu)"
+        return
+    fi
+
     if [[ ! -f Makefile ]]; then
         "$srcdir/gcc-$pkgver/configure" \
             --prefix=/opt/pacman \
@@ -71,7 +174,7 @@ build() {
 
 package() {
     cd "$srcdir/build"
-    export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    export PATH="/tmp/arm64_toolchain/gcc_cross/bin:/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     make DESTDIR="$pkgdir" install
 
     find "$pkgdir"/opt/pacman/lib/gcc/*/*/include-fixed -maxdepth 1 -mindepth 1 \
