@@ -1,0 +1,98 @@
+# Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
+pkgname=prismlauncher
+pkgver=11.1.1
+pkgrel=1
+pkgdesc="Minecraft launcher with ability to manage multiple instances, accounts and mods"
+arch=('darwin_x86_64' 'darwin_arm64')
+url="https://prismlauncher.org/"
+license=('GPL-3.0-only')
+depends=('qt6-base' 'qt6-networkauth' 'qt6-svg' 'qt6-imageformats' 'cmark' 'qrencode' 'libarchive' 'zlib')
+makedepends=('cmake' 'ninja' 'extra-cmake-modules' 'tomlplusplus')
+options=('!strip')
+source=("https://github.com/PrismLauncher/PrismLauncher/releases/download/${pkgver}/PrismLauncher-${pkgver}.tar.gz")
+source_darwin_x86_64=("https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_x64_mac_hotspot_17.0.21.1_2.tar.gz")
+source_darwin_arm64=("https://github.com/adoptium/temurin17-binaries/releases/download/jdk-17.0.21.1%2B2/OpenJDK17U-jdk_aarch64_mac_hotspot_17.0.21.1_2.tar.gz")
+sha256sums=('SKIP')
+sha256sums_darwin_x86_64=('SKIP')
+sha256sums_darwin_arm64=('SKIP')
+
+build() {
+    local _arch="x86_64"
+    [[ "$CARCH" == "darwin_arm64" ]] && _arch="arm64"
+    local _sdk
+    _sdk="$(xcrun --show-sdk-path)"
+
+    local _javac _java_home
+    _javac="$(find "$srcdir" -maxdepth 6 -path "*/Contents/Home/bin/javac" -type f | head -n1)"
+    if [[ -z "$_javac" ]]; then
+        echo "ERROR: Could not locate build-time JDK javac under $srcdir" >&2
+        return 1
+    fi
+    _java_home="${_javac%/bin/javac}"
+
+    export JAVA_HOME="${_java_home}"
+    export PATH="${JAVA_HOME}/bin:/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    export PKG_CONFIG="/opt/pacman/bin/pkg-config"
+    export PKG_CONFIG_PATH="/opt/pacman/lib/pkgconfig:/opt/pacman/share/pkgconfig"
+    export PKG_CONFIG_LIBDIR="/opt/pacman/lib/pkgconfig:/opt/pacman/share/pkgconfig"
+
+    cd "${srcdir}/PrismLauncher-${pkgver}"
+    /opt/pacman/bin/cmake --preset macos \
+        -DCMAKE_TOOLCHAIN_FILE="" \
+        -DCMAKE_MAKE_PROGRAM=/opt/pacman/bin/ninja \
+        -DCMAKE_PREFIX_PATH="/opt/pacman" \
+        -DCMAKE_SYSTEM_PREFIX_PATH="/opt/pacman;${_sdk}/usr" \
+        -DCMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH=OFF \
+        -DCMAKE_OSX_DEPLOYMENT_TARGET=12 \
+        -DCMAKE_OSX_ARCHITECTURES="${_arch}" \
+        -DCMAKE_OSX_SYSROOT="${_sdk}" \
+        -DCMAKE_C_COMPILER=/usr/bin/clang \
+        -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
+        -DCMAKE_INSTALL_RPATH="/opt/pacman/lib" \
+        -DLauncher_BINARY_RPATH="/opt/pacman/lib" \
+        -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+        -DMACOSX_SPARKLE_UPDATE_PUBLIC_KEY="" \
+        -DMACOSX_SPARKLE_UPDATE_FEED_URL="" \
+        -DJAVA_HOME="${JAVA_HOME}" \
+        -DJava_JAVA_EXECUTABLE="${JAVA_HOME}/bin/java" \
+        -DJava_JAVAC_EXECUTABLE="${JAVA_HOME}/bin/javac" \
+        -DJava_JAR_EXECUTABLE="${JAVA_HOME}/bin/jar" \
+        -DJava_JAVADOC_EXECUTABLE="${JAVA_HOME}/bin/javadoc" \
+        -DBUILD_TESTING=OFF
+
+    /opt/pacman/bin/cmake --build --preset macos --config Release -j"$(sysctl -n hw.ncpu)"
+}
+
+package() {
+    export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    cd "${srcdir}/PrismLauncher-${pkgver}"
+
+    /opt/pacman/bin/cmake --install build --config Release --component Runtime --prefix "${pkgdir}/opt/pacman/Applications"
+    /opt/pacman/bin/cmake --install build --config Release --component Unspecified --prefix "${pkgdir}/opt/pacman/Applications"
+    if [[ -d "${pkgdir}/opt/pacman/Applications/PrismLauncher.app" ]] && [[ -d "${pkgdir}/opt/pacman/Applications/prismlauncher.app" ]]; then
+        if [[ "${pkgdir}/opt/pacman/Applications/PrismLauncher.app" -ef "${pkgdir}/opt/pacman/Applications/prismlauncher.app" ]]; then
+            # Case-insensitive filesystem merged them into one directory already; normalize casing
+            mv "${pkgdir}/opt/pacman/Applications/prismlauncher.app" "${pkgdir}/opt/pacman/Applications/prismlauncher.app.tmp"
+            mv "${pkgdir}/opt/pacman/Applications/prismlauncher.app.tmp" "${pkgdir}/opt/pacman/Applications/prismlauncher.app"
+        else
+            cp -R "${pkgdir}/opt/pacman/Applications/PrismLauncher.app/." "${pkgdir}/opt/pacman/Applications/prismlauncher.app/"
+            rm -rf "${pkgdir}/opt/pacman/Applications/PrismLauncher.app"
+        fi
+    fi
+    rm -f "${pkgdir}/opt/pacman/Applications/prismlauncher.app/Contents/Resources/qt.conf"
+
+    /opt/pacman/bin/mkdir -p "${pkgdir}/opt/pacman/bin"
+    ln -sf "../Applications/prismlauncher.app/Contents/MacOS/prismlauncher" "${pkgdir}/opt/pacman/bin/prismlauncher"
+
+    for _lic in COPYING.md LICENSE; do
+        if [[ -f "${srcdir}/PrismLauncher-${pkgver}/${_lic}" ]]; then
+            /opt/pacman/bin/install -Dm644 "${srcdir}/PrismLauncher-${pkgver}/${_lic}" \
+                "${pkgdir}/opt/pacman/share/licenses/${pkgname}/LICENSE"
+            break
+        fi
+    done
+
+    rm -rf "${pkgdir}/opt/pacman/Applications/prismlauncher.app/Contents/_CodeSignature"
+    /usr/bin/codesign --force --deep --sign - "${pkgdir}/opt/pacman/Applications/prismlauncher.app"
+    chgrp -R admin "${pkgdir}" 2>/dev/null || true
+}

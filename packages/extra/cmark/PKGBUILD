@@ -1,0 +1,49 @@
+# Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
+pkgname=cmark
+pkgver=0.31.2
+pkgrel=1
+pkgdesc="CommonMark parsing and rendering library and program in C"
+arch=('darwin_x86_64' 'darwin_arm64')
+url="https://github.com/commonmark/cmark"
+license=('BSD-2-Clause')
+options=('!strip')
+source=("https://github.com/commonmark/cmark/archive/refs/tags/${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    local _arch="x86_64"
+    [[ "$CARCH" == "darwin_arm64" ]] && _arch="arm64"
+    local _sdk="$(xcrun --show-sdk-path)"
+    export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+    /opt/pacman/bin/cmake -B build -S "cmark-${pkgver}" -G Ninja \
+        -DCMAKE_MAKE_PROGRAM=/opt/pacman/bin/ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+        -DCMAKE_INSTALL_PREFIX=/opt/pacman \
+        -DCMAKE_INSTALL_LIBDIR=lib \
+        -DCMAKE_INSTALL_NAME_DIR=/opt/pacman/lib \
+        -DCMAKE_INSTALL_RPATH=/opt/pacman/lib \
+        -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+        -DCMAKE_OSX_ARCHITECTURES="${_arch}" \
+        -DCMAKE_OSX_SYSROOT="${_sdk}" \
+        -DCMAKE_C_COMPILER=/usr/bin/clang \
+        -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
+        -DBUILD_SHARED_LIBS=ON \
+        -DCMARK_TESTS=OFF
+
+    /opt/pacman/bin/cmake --build build -j"$(sysctl -n hw.ncpu)"
+}
+
+package() {
+    export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    DESTDIR="$pkgdir" /opt/pacman/bin/cmake --install build
+    /opt/pacman/bin/install -Dm644 "$srcdir/cmark-${pkgver}/COPYING" \
+        "$pkgdir/opt/pacman/share/licenses/$pkgname/LICENSE"
+    find "$pkgdir/opt/pacman" -type f ! -type l | while IFS= read -r f; do
+        if /usr/bin/file -b "$f" | grep -q "Mach-O"; then
+            /usr/bin/codesign --force --sign - "$f"
+        fi
+    done
+    chgrp -R admin "$pkgdir" 2>/dev/null || true
+}

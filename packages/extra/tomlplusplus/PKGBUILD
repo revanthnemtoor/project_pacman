@@ -1,0 +1,38 @@
+# Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
+pkgname=tomlplusplus
+pkgver=3.5.1
+pkgrel=1
+pkgdesc="Header-only TOML config file parser and serializer for C++17"
+arch=('darwin_x86_64' 'darwin_arm64')
+url="https://marzer.github.io/tomlplusplus/"
+license=('MIT')
+options=('!strip')
+source=("https://github.com/marzer/tomlplusplus/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    local _arch="x86_64"
+    [[ "$CARCH" == "darwin_arm64" ]] && _arch="arm64"
+    local _sdk="$(xcrun --show-sdk-path)"
+    export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+    /opt/pacman/bin/cmake -B build -S "tomlplusplus-${pkgver}" -G Ninja \
+        -DCMAKE_MAKE_PROGRAM=/opt/pacman/bin/ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/opt/pacman \
+        -DCMAKE_INSTALL_LIBDIR=lib \
+        -DCMAKE_OSX_ARCHITECTURES="${_arch}" \
+        -DCMAKE_OSX_SYSROOT="${_sdk}" \
+        -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
+        -DBUILD_TESTS=OFF
+
+    /opt/pacman/bin/cmake --build build -j"$(sysctl -n hw.ncpu)"
+}
+
+package() {
+    export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    DESTDIR="$pkgdir" /opt/pacman/bin/cmake --install build
+    /opt/pacman/bin/install -Dm644 "$srcdir/tomlplusplus-${pkgver}/LICENSE" \
+        "$pkgdir/opt/pacman/share/licenses/$pkgname/LICENSE"
+    chgrp -R admin "$pkgdir" 2>/dev/null || true
+}
