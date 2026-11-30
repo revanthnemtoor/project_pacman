@@ -1,7 +1,7 @@
 # Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
 pkgname=ncurses
 pkgver=6.5
-pkgrel=1
+pkgrel=2
 pkgdesc="System V Release 4.0 curses emulation library"
 arch=('darwin_x86_64' 'darwin_arm64')
 url="https://invisible-island.net/ncurses/"
@@ -31,6 +31,8 @@ package() {
     ln -sf "${lib}w.pc" "${pkgdir}/opt/pacman/lib/pkgconfig/${lib}.pc"
   done
   ln -sf libncursesw.dylib "${pkgdir}/opt/pacman/lib/libcurses.dylib"
+  ln -sf ../share/terminfo "${pkgdir}/opt/pacman/lib/terminfo"
+  rm -f "${pkgdir}/opt/pacman/share/info/dir"
   if [ -d "${pkgdir}/opt/pacman" ]; then
     find "${pkgdir}/opt/pacman" -type f \( -perm -111 -o -name "*.dylib" -o -name "*.so" \) -print0 2>/dev/null | while IFS= read -r -d '' f; do
       if /usr/bin/file "$f" 2>/dev/null | grep -q "Mach-O"; then

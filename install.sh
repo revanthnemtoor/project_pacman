@@ -579,6 +579,7 @@ if [ -f "$PACMAN_PREFIX/etc/makepkg.conf" ]; then
     sed "${SED_INPLACE[@]}" "s/^CARCH=.*/CARCH=\"$DARWIN_ARCH\"/" "$PACMAN_PREFIX/etc/makepkg.conf" || true
     sed "${SED_INPLACE[@]}" "s/^CHOST=.*/CHOST=\"$CHOST\"/" "$PACMAN_PREFIX/etc/makepkg.conf" || true
     sed "${SED_INPLACE[@]}" "s/^OPTIONS=(strip /OPTIONS=(!strip /" "$PACMAN_PREFIX/etc/makepkg.conf" || true
+    sed "${SED_INPLACE[@]}" 's|^PURGE_TARGETS=.*|PURGE_TARGETS=(usr/{,share}/info/dir opt/pacman/share/info/dir .packlist *.pod)|' "$PACMAN_PREFIX/etc/makepkg.conf" || true
     GIT_USER_NAME="$(git config user.name 2>/dev/null || true)"
     GIT_USER_EMAIL="$(git config user.email 2>/dev/null || true)"
     if [ -n "$GIT_USER_NAME" ] && [ -n "$GIT_USER_EMAIL" ]; then

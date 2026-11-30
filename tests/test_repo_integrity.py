@@ -50,8 +50,9 @@ class RepoIntegrityTests(unittest.TestCase):
                     self.assertGreater(db_file.stat().st_size, 0)
                     self.assertGreater(sig_file.stat().st_size, 0)
 
-    def test_x86_64_archives_have_valid_mtree_matching_payload(self) -> None:
+    def test_x86_64_archives_have_valid_mtree_and_disjoint_ownership(self) -> None:
         self.assertTrue(Path(BSDTAR).is_file(), "bsdtar missing")
+        owners: dict[str, set[str]] = {}
         for repo in ("core", "extra"):
             pkgs = sorted((ROOT / repo).glob("*-darwin_x86_64.pkg.tar.zst"))
             self.assertGreater(len(pkgs), 100)
@@ -61,6 +62,13 @@ class RepoIntegrityTests(unittest.TestCase):
                     text=True,
                 ).splitlines()
                 self.assertIn(".MTREE", entries, f"Missing .MTREE in {repo}/{pkg.name}")
+                self.assertNotIn(
+                    "opt/pacman/share/info/dir",
+                    entries,
+                    f"Forbidden info/dir index in {repo}/{pkg.name}",
+                )
+                self.assertNotIn("var/", entries, f"Forbidden top-level var/ in {repo}/{pkg.name}")
+
                 mtree_gz = subprocess.check_output(
                     [BSDTAR, "-xOf", str(pkg), ".MTREE"],
                 )
@@ -71,6 +79,15 @@ class RepoIntegrityTests(unittest.TestCase):
                 if payload_files:
                     sample = payload_files[0]
                     self.assertIn(sample, mtree_txt, f"{sample} missing from .MTREE in {pkg.name}")
+                for rel_file in payload_files:
+                    owners.setdefault(rel_file, set()).add(f"{repo}/{pkg.name}")
+
+        cross_dups = {path: sorted(pkgs) for path, pkgs in owners.items() if len(pkgs) > 1}
+        self.assertEqual(
+            cross_dups,
+            {},
+            f"Overlapping non-directory file ownership detected: {cross_dups}",
+        )
 
     @unittest.skipUnless(
         Path(GPG).is_file() and Path("/opt/pacman/etc/pacman.d/gnupg/pubring.gpg").is_file(),

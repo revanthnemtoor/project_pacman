@@ -1,11 +1,12 @@
 # Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
 pkgname=pacman
 pkgver=7.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc="A library-based package manager with dependency support"
 arch=('darwin_x86_64' 'darwin_arm64')
 url="https://archlinux.org/pacman/"
 license=('GPL-2.0-or-later')
+backup=('opt/pacman/etc/pacman.conf' 'opt/pacman/etc/makepkg.conf')
 provides=('libalpm.so=16-64' 'libalpm.dylib=16')
 depends=('bash' 'coreutils' 'curl' 'gawk' 'gettext' 'gnupg' 'gpgme' 'grep' 'libarchive' 'openssl' 'pacman-mirrorlist'
          'libarchive.so=13-64' 'libcurl.so=4-64' 'libgpgme.so=11-64' 'libcrypto.so=3-64')
@@ -14,12 +15,20 @@ optdepends=('base-devel: required to use makepkg'
 options=('!strip')
 
 build() {
-  local _arch
+  local _arch _cpu="x86_64"
   case "$(uname -m)" in
-    x86_64) _arch="darwin_x86_64" ;;
-    arm64)  _arch="darwin_arm64" ;;
+    x86_64) _arch="darwin_x86_64"; _cpu="x86_64" ;;
+    arm64)  _arch="darwin_arm64"; _cpu="arm64" ;;
     *)      _arch="$(uname -m)" ;;
   esac
+  local _sdk="$(xcrun --show-sdk-path)"
+  export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  export CC="/usr/bin/clang"
+  export PKG_CONFIG="/opt/pacman/bin/pkg-config"
+  export PKG_CONFIG_PATH="/opt/pacman/lib/pkgconfig:/opt/pacman/share/pkgconfig"
+  export PKG_CONFIG_LIBDIR="/opt/pacman/lib/pkgconfig:/opt/pacman/share/pkgconfig"
+  export CFLAGS="-O2 -arch ${_cpu} -I/opt/pacman/include -isysroot ${_sdk}"
+  export LDFLAGS="-arch ${_cpu} -L/opt/pacman/lib -Wl,-rpath,/opt/pacman/lib -isysroot ${_sdk}"
 
   meson setup "build_${_arch}" "${startdir}/../../../pacman" \
     --prefix=/opt/pacman \
@@ -44,6 +53,13 @@ package() {
   DESTDIR="${pkgdir}" ninja -C "build_${_arch}" install
 
   rm -rf "${pkgdir}/opt/pacman/var"
+  rm -f "${pkgdir}/opt/pacman/etc/pacman.d/mirrorlist"
+  if [[ -f "${startdir}/../../../configs/pacman.conf" ]]; then
+    /opt/pacman/bin/install -Dm644 "${startdir}/../../../configs/pacman.conf" "${pkgdir}/opt/pacman/etc/pacman.conf"
+  fi
+  if [[ -f /opt/pacman/etc/makepkg.conf ]]; then
+    /opt/pacman/bin/install -Dm644 /opt/pacman/etc/makepkg.conf "${pkgdir}/opt/pacman/etc/makepkg.conf"
+  fi
 
   find "${pkgdir}" -type f -exec sh -c '
     file "$1" | grep -qE "Mach-O.*(executable|dynamically linked shared library)" && codesign --sign - --force "$1" 2>/dev/null || true
