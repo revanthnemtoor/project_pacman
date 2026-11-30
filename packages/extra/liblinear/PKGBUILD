@@ -1,0 +1,51 @@
+# Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
+pkgname=liblinear
+pkgver=2.50
+pkgrel=1
+_tagver=250
+pkgdesc="A Library for Large Linear Classification"
+arch=('darwin_x86_64' 'darwin_arm64')
+url="https://www.csie.ntu.edu.tw/~cjlin/liblinear/"
+license=('BSD-3-Clause')
+options=('!strip' '!debug' '!libtool')
+source=("https://github.com/cjlin1/liblinear/archive/refs/tags/v${_tagver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$srcdir/liblinear-${_tagver}"
+    local _arch="x86_64"
+    [[ "$CARCH" == "darwin_arm64" ]] && _arch="arm64"
+    local _sdk="$(xcrun --show-sdk-path)"
+
+    export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    make clean
+    make -j"$(sysctl -n hw.ncpu)" \
+        CC="/usr/bin/clang" \
+        CXX="/usr/bin/clang++" \
+        CFLAGS="-O2 -Wall -Wconversion -fPIC -arch ${_arch} -isysroot ${_sdk}" \
+        all
+
+    /usr/bin/clang++ -dynamiclib \
+        -arch "${_arch}" -isysroot "${_sdk}" \
+        -install_name "/opt/pacman/lib/liblinear.6.dylib" \
+        -compatibility_version 6 \
+        -current_version 6.0 \
+        linear.o newton.o blas/blas.a -o liblinear.6.dylib
+}
+
+package() {
+    cd "$srcdir/liblinear-${_tagver}"
+    /opt/pacman/bin/install -Dm755 liblinear.6.dylib "$pkgdir/opt/pacman/lib/liblinear.6.dylib"
+    ln -sf liblinear.6.dylib "$pkgdir/opt/pacman/lib/liblinear.dylib"
+    /opt/pacman/bin/install -Dm644 linear.h "$pkgdir/opt/pacman/include/linear.h"
+    /opt/pacman/bin/install -Dm755 train "$pkgdir/opt/pacman/bin/liblinear-train"
+    /opt/pacman/bin/install -Dm755 predict "$pkgdir/opt/pacman/bin/liblinear-predict"
+    /opt/pacman/bin/install -Dm644 COPYRIGHT "$pkgdir/opt/pacman/share/licenses/$pkgname/LICENSE"
+
+    find "$pkgdir/opt/pacman" -type f ! -type l \( -perm -111 -o -name "*.dylib" \) | while IFS= read -r f; do
+        if /usr/bin/file -b "$f" | grep -q "Mach-O"; then
+            /usr/bin/codesign --force --sign - "$f" 2>/dev/null || true
+        fi
+    done
+    chgrp -R admin "$pkgdir" 2>/dev/null || true
+}

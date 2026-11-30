@@ -1,12 +1,14 @@
 # Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
 pkgname=gpgme
 pkgver=1.24.2
-pkgrel=1
+pkgrel=2
 pkgdesc="A C wrapper library for GnuPG"
 arch=('darwin_x86_64' 'darwin_arm64')
 url="https://gnupg.org/related_software/gpgme/"
 license=('LGPL-2.1-or-later')
 depends=('gnupg' 'libassuan' 'libgpg-error')
+provides=('libgpgme.dylib=11' 'libgpgme.so=11-64')
+options=('!strip' '!debug' '!libtool')
 source=("https://www.gnupg.org/ftp/gcrypt/gpgme/gpgme-${pkgver}.tar.bz2")
 sha256sums=('SKIP')
 
@@ -14,31 +16,42 @@ build() {
   local _sdk="$(xcrun --show-sdk-path)"
   local _arch="x86_64"
   [[ "${CARCH:-}" == "darwin_arm64" ]] && _arch="arm64"
+  local _dep_pfx="/opt/pacman"
+  [[ "$(uname -m)" != "arm64" && "${CARCH:-}" == "darwin_arm64" && -d "/tmp/arm64_sysroot/opt/pacman" ]] && _dep_pfx="/tmp/arm64_sysroot/opt/pacman"
+
   export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-  export PKG_CONFIG_PATH="/opt/pacman/lib/pkgconfig"
-  export CFLAGS="-O2 -I/opt/pacman/include -isysroot ${_sdk} -arch ${_arch}"
+  export CC="/usr/bin/clang -arch ${_arch}"
+  export CXX="/usr/bin/clang++ -arch ${_arch}"
+  export CC_FOR_BUILD="/usr/bin/clang"
+  export PKG_CONFIG_PATH="${_dep_pfx}/lib/pkgconfig"
+  export CFLAGS="-O2 -I${_dep_pfx}/include -isysroot ${_sdk} -arch ${_arch}"
   export CXXFLAGS="${CFLAGS}"
-  export LDFLAGS="-L/opt/pacman/lib -Wl,-rpath,/opt/pacman/lib -isysroot ${_sdk} -arch ${_arch}"
+  export LDFLAGS="-L${_dep_pfx}/lib -Wl,-rpath,/opt/pacman/lib -isysroot ${_sdk} -arch ${_arch}"
+  local -a _cross_flags=()
+  if [[ "$(uname -m)" != "${_arch}" && "${_arch}" == "arm64" ]]; then
+    _cross_flags=(--build=x86_64-apple-darwin24.0.0 --host=aarch64-apple-darwin24.0.0)
+  fi
 
   cd "${srcdir}/gpgme-${pkgver}"
-  ./configure \
+  ./configure "${_cross_flags[@]}" \
     --prefix=/opt/pacman \
     --enable-languages=cl,cpp \
     --disable-gpgsm-test \
     --disable-gpgconf-test \
     --disable-g13-test \
-    --with-libgpg-error-prefix=/opt/pacman \
-    --with-libassuan-prefix=/opt/pacman
+    --with-libgpg-error-prefix="${_dep_pfx}" \
+    --with-libassuan-prefix="${_dep_pfx}"
   make -j"$(sysctl -n hw.ncpu)"
 }
 
 package() {
   cd "${srcdir}/gpgme-${pkgver}"
   make DESTDIR="${pkgdir}" install
-  rm -f "${pkgdir}/opt/pacman/share/info/dir"
-  find "${pkgdir}/opt/pacman" -type f \( -perm +111 -o -name "*.dylib" -o -name "*.so" \) | while read -r f; do
-    if file "$f" | grep -q "Mach-O"; then
-      codesign --force --sign - "$f" 2>/dev/null || true
+  rm -f "${pkgdir}/opt/pacman/share/info/dir" "${pkgdir}"/opt/pacman/lib/*.la
+  find "${pkgdir}/opt/pacman" -type f ! -type l \( -perm -111 -o -name "*.dylib" -o -name "*.so" \) | while read -r f; do
+    if /usr/bin/file "$f" | grep -q "Mach-O"; then
+      /usr/bin/codesign --force --sign - "$f" 2>/dev/null || true
     fi
   done
+  chgrp -R admin "$pkgdir" 2>/dev/null || true
 }

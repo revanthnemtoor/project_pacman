@@ -1,7 +1,7 @@
 # Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
 pkgname=gcc
 pkgver=14.2.0
-pkgrel=3
+pkgrel=4
 pkgdesc="The GNU Compiler Collection (native Darwin port for Intel & Apple Silicon)"
 arch=('darwin_x86_64' 'darwin_arm64')
 url="https://gcc.gnu.org"
@@ -397,8 +397,10 @@ WEOF
     fi
 
     if [[ ! -f Makefile ]]; then
+        PKG_CONFIG_PATH="/opt/pacman/lib/pkgconfig:/opt/pacman/share/pkgconfig" \
         CC="${CC:-/usr/bin/clang}" CXX="${CXX:-/usr/bin/clang++}" \
         CFLAGS="-O2" CXXFLAGS="-O2" \
+        LDFLAGS="-L/opt/pacman/lib -Wl,-rpath,/opt/pacman/lib" \
         "$srcdir/gcc-$pkgver/configure" \
             --prefix=/opt/pacman \
             --build="${_triple}" \
@@ -413,7 +415,8 @@ WEOF
             --enable-libsanitizer \
             --enable-checking=release \
             --with-pkgversion="${_pkgver_label}" \
-            --with-system-zlib
+            --with-system-zlib \
+            --with-zstd=/opt/pacman
     fi
 
     make -j"$(sysctl -n hw.ncpu)" \

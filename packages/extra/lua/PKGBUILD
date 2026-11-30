@@ -1,0 +1,95 @@
+# Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
+pkgname=lua
+pkgver=5.5.1
+pkgrel=1
+pkgdesc="Powerful lightweight programming language designed for extending applications"
+arch=('darwin_x86_64' 'darwin_arm64')
+url="https://www.lua.org/"
+license=('MIT')
+depends=('readline')
+options=('!strip' '!debug' '!libtool')
+source=("https://www.lua.org/ftp/lua-${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$srcdir/lua-${pkgver}"
+    local _arch="x86_64"
+    [[ "$CARCH" == "darwin_arm64" ]] && _arch="arm64"
+    local _sdk="$(xcrun --show-sdk-path)"
+    local _dep_pfx="/opt/pacman"
+    [[ "$(uname -m)" != "arm64" && "$CARCH" == "darwin_arm64" && -d "/tmp/arm64_sysroot/opt/pacman" ]] && _dep_pfx="/tmp/arm64_sysroot/opt/pacman"
+
+    export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    make -C src clean
+    make -C src -j"$(sysctl -n hw.ncpu)" \
+        CC="/usr/bin/clang" \
+        AR="/usr/bin/ar rcu" \
+        RANLIB="/usr/bin/ranlib" \
+        MYCFLAGS="-O2 -fPIC -fno-common -arch ${_arch} -isysroot ${_sdk} -I${_dep_pfx}/include" \
+        MYLDFLAGS="-arch ${_arch} -isysroot ${_sdk} -L${_dep_pfx}/lib -Wl,-rpath,/opt/pacman/lib" \
+        macosx
+
+    local _ver_mm="${pkgver%.*}"
+    local _lib_objs=()
+    local f
+    for f in src/*.o; do
+        case "$(basename "$f")" in
+            lua.o|luac.o) ;;
+            *) _lib_objs+=("$f") ;;
+        esac
+    done
+    /usr/bin/clang -dynamiclib \
+        -arch "${_arch}" -isysroot "${_sdk}" \
+        -install_name "/opt/pacman/lib/liblua.${_ver_mm}.dylib" \
+        -compatibility_version "${_ver_mm}" \
+        -current_version "${pkgver}" \
+        "${_lib_objs[@]}" -lm -o "src/liblua.${pkgver}.dylib"
+}
+
+package() {
+    cd "$srcdir/lua-${pkgver}"
+    local _ver_mm="${pkgver%.*}"
+    make INSTALL_TOP="$pkgdir/opt/pacman" \
+        INSTALL_MAN="$pkgdir/opt/pacman/share/man/man1" \
+        INSTALL_INC="$pkgdir/opt/pacman/include/lua${_ver_mm}" \
+        install
+
+    # Expose standard headers in both /opt/pacman/include and include/lua5.5
+    local h
+    for h in lua.h luaconf.h lualib.h lauxlib.h lua.hpp; do
+        ln -sf "lua${_ver_mm}/$h" "$pkgdir/opt/pacman/include/$h"
+    done
+
+    /opt/pacman/bin/install -Dm755 "src/liblua.${pkgver}.dylib" \
+        "$pkgdir/opt/pacman/lib/liblua.${pkgver}.dylib"
+    ln -sf "liblua.${pkgver}.dylib" "$pkgdir/opt/pacman/lib/liblua.${_ver_mm}.dylib"
+    ln -sf "liblua.${_ver_mm}.dylib" "$pkgdir/opt/pacman/lib/liblua.dylib"
+
+    mkdir -p "$pkgdir/opt/pacman/lib/pkgconfig"
+    cat > "$pkgdir/opt/pacman/lib/pkgconfig/lua.pc" << EOF
+V=${_ver_mm}
+R=${pkgver}
+prefix=/opt/pacman
+exec_prefix=\${prefix}
+libdir=\${exec_prefix}/lib
+includedir=\${prefix}/include/lua${_ver_mm}
+
+Name: Lua
+Description: An Extensible Extension Language
+Version: ${pkgver}
+Requires:
+Libs: -L\${libdir} -llua -lm
+Cflags: -I\${includedir}
+EOF
+    ln -sf lua.pc "$pkgdir/opt/pacman/lib/pkgconfig/lua${_ver_mm}.pc"
+
+    rm -rf "$pkgdir/opt/pacman/lib/lua" "$pkgdir/opt/pacman/share/lua"
+    /opt/pacman/bin/install -Dm644 README "$pkgdir/opt/pacman/share/licenses/$pkgname/LICENSE"
+
+    find "$pkgdir/opt/pacman" -type f ! -type l \( -perm -111 -o -name "*.dylib" \) | while IFS= read -r f; do
+        if /usr/bin/file -b "$f" | grep -q "Mach-O"; then
+            /usr/bin/codesign --force --sign - "$f" 2>/dev/null || true
+        fi
+    done
+    chgrp -R admin "$pkgdir" 2>/dev/null || true
+}

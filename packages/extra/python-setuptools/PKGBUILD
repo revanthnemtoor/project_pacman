@@ -1,0 +1,25 @@
+# Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
+pkgname=python-setuptools
+pkgver=84.2.1
+pkgrel=1
+pkgdesc="Easily build and distribute Python packages"
+arch=('darwin_x86_64' 'darwin_arm64')
+url="https://pypi.org/project/setuptools/"
+license=('MIT')
+depends=('python')
+options=('!strip')
+source=("https://files.pythonhosted.org/packages/70/b3/c19426f783614d625699a4b247faf628ea9ab1db228674491767b417f9e1/setuptools-${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+    cd "$srcdir/setuptools-${pkgver}"
+    export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    /opt/pacman/bin/python3 setup.py install \
+        --root="$pkgdir" \
+        --prefix=/opt/pacman \
+        --no-compile
+    local _pyver="$(/opt/pacman/bin/python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+    /opt/pacman/bin/python3 -m compileall -q "$pkgdir/opt/pacman/lib/python${_pyver}/site-packages"
+    /opt/pacman/bin/install -Dm644 LICENSE "$pkgdir/opt/pacman/share/licenses/$pkgname/LICENSE"
+    chgrp -R admin "$pkgdir" 2>/dev/null || true
+}

@@ -1,26 +1,63 @@
 # Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
 pkgname=gnupg
-pkgver=2.4.7
-pkgrel=1
+pkgver=2.5.24
+pkgrel=3
 pkgdesc="Complete and free implementation of the OpenPGP standard"
 arch=('darwin_x86_64' 'darwin_arm64')
 url="https://www.gnupg.org/"
 license=('GPL-3.0-or-later')
+depends=('bzip2' 'libassuan' 'libgcrypt' 'libgpg-error' 'libksba' 'npth' 'pinentry' 'readline' 'sqlite' 'zlib')
 options=('!strip' '!debug' '!libtool')
 source=("https://gnupg.org/ftp/gcrypt/gnupg/gnupg-${pkgver}.tar.bz2")
 sha256sums=('SKIP')
 
 build() {
-  export PATH="/opt/pacman/bin:/opt/homebrew/bin:/opt/homebrew/opt/gettext/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-  export PKG_CONFIG_PATH="/opt/pacman/lib/pkgconfig:/opt/pacman/share/pkgconfig"
-  export CPPFLAGS="-I/opt/pacman/include"
-  export CFLAGS="-O2 -I/opt/pacman/include"
-  export CXXFLAGS="-O2 -I/opt/pacman/include"
-  export LDFLAGS="-L/opt/pacman/lib -Wl,-rpath,/opt/pacman/lib"
+  local _sdk="$(xcrun --show-sdk-path)"
+  local _arch="x86_64"
+  [[ "${CARCH:-}" == "darwin_arm64" ]] && _arch="arm64"
+  local _dep_pfx="/opt/pacman"
+  [[ "$(uname -m)" != "arm64" && "${CARCH:-}" == "darwin_arm64" && -d "/tmp/arm64_sysroot/opt/pacman" ]] && _dep_pfx="/tmp/arm64_sysroot/opt/pacman"
+
+  export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  export CC="/usr/bin/clang"
+  export CXX="/usr/bin/clang++"
+  export PKG_CONFIG_PATH="${_dep_pfx}/lib/pkgconfig:${_dep_pfx}/share/pkgconfig"
+  local _extra_defs=""
+  if ! grep -q 'GPGRT_ATTR_NONSTRING' "${_dep_pfx}/include/gpg-error.h" 2>/dev/null; then
+    _extra_defs=" -DGPGRT_ATTR_NONSTRING="
+  fi
+  if [[ "${_dep_pfx}" != "/opt/pacman" ]]; then
+    export SQLITE3_CFLAGS="-I${_dep_pfx}/include"
+    export SQLITE3_LIBS="-L${_dep_pfx}/lib -lsqlite3"
+  fi
+  export CPPFLAGS="-I${_dep_pfx}/include${_extra_defs} -isysroot ${_sdk}"
+  export CFLAGS="-O2 -arch ${_arch} -I${_dep_pfx}/include -isysroot ${_sdk}"
+  export CXXFLAGS="-O2 -arch ${_arch} -I${_dep_pfx}/include -isysroot ${_sdk}"
+  export LDFLAGS="-arch ${_arch} -L${_dep_pfx}/lib -Wl,-rpath,/opt/pacman/lib -isysroot ${_sdk}"
   local _jobs
   _jobs="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+  local -a _cross_flags=()
+  if [[ "$(uname -m)" != "${_arch}" && "${_arch}" == "arm64" ]]; then
+    _cross_flags=(--build=x86_64-apple-darwin24.0.0 --host=aarch64-apple-darwin24.0.0)
+  fi
   cd "${srcdir}/gnupg-${pkgver}"
-  ./configure --prefix=/opt/pacman --sysconfdir=/opt/pacman/etc --sbindir=/opt/pacman/bin --libexecdir=/opt/pacman/libexec --disable-ldap --disable-doc --disable-wks-tools --with-libgpg-error-prefix=/opt/pacman --with-libgcrypt-prefix=/opt/pacman --with-libassuan-prefix=/opt/pacman --with-ksba-prefix=/opt/pacman --with-npth-prefix=/opt/pacman --with-pinentry-pgm=/opt/pacman/bin/pinentry
+  ./configure "${_cross_flags[@]}" \
+    --prefix=/opt/pacman \
+    --sysconfdir=/opt/pacman/etc \
+    --sbindir=/opt/pacman/bin \
+    --libexecdir=/opt/pacman/libexec \
+    --disable-ldap \
+    --disable-doc \
+    --disable-wks-tools \
+    --with-libgpg-error-prefix="${_dep_pfx}" \
+    --with-libgcrypt-prefix="${_dep_pfx}" \
+    --with-libassuan-prefix="${_dep_pfx}" \
+    --with-ksba-prefix="${_dep_pfx}" \
+    --with-npth-prefix="${_dep_pfx}" \
+    --with-zlib="${_dep_pfx}" \
+    --with-bzip2="${_dep_pfx}" \
+    --with-readline="${_dep_pfx}" \
+    --with-pinentry-pgm=/opt/pacman/bin/pinentry
   make -j"${_jobs}"
 }
 

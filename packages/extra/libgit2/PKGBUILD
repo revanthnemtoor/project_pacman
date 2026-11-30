@@ -1,0 +1,61 @@
+# Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
+pkgname=libgit2
+pkgver=1.9.7
+pkgrel=1
+pkgdesc="A linkable library for Git"
+arch=('darwin_x86_64' 'darwin_arm64')
+url="https://libgit2.org/"
+license=('GPL-2.0-only WITH GCC-exception-3.1')
+depends=('libssh2' 'llhttp' 'openssl' 'pcre2' 'zlib')
+options=('!strip' '!debug')
+source=("https://github.com/libgit2/libgit2/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    local _arch="x86_64"
+    [[ "$CARCH" == "darwin_arm64" ]] && _arch="arm64"
+    local _sdk="$(xcrun --show-sdk-path)"
+    local _dep_pfx="/opt/pacman"
+    [[ "$(uname -m)" != "arm64" && "$CARCH" == "darwin_arm64" && -d "/tmp/arm64_sysroot/opt/pacman" ]] && _dep_pfx="/tmp/arm64_sysroot/opt/pacman"
+
+    export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    export PKG_CONFIG="/opt/pacman/bin/pkg-config"
+    export PKG_CONFIG_PATH="${_dep_pfx}/lib/pkgconfig:${_dep_pfx}/share/pkgconfig"
+
+    /opt/pacman/bin/cmake -B build -S "libgit2-${pkgver}" -G Ninja \
+        -DCMAKE_MAKE_PROGRAM=/opt/pacman/bin/ninja \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX=/opt/pacman \
+        -DCMAKE_INSTALL_LIBDIR=lib \
+        -DCMAKE_INSTALL_NAME_DIR=/opt/pacman/lib \
+        -DCMAKE_INSTALL_RPATH=/opt/pacman/lib \
+        -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
+        -DCMAKE_OSX_ARCHITECTURES="${_arch}" \
+        -DCMAKE_OSX_SYSROOT="${_sdk}" \
+        -DCMAKE_PREFIX_PATH="${_dep_pfx}" \
+        -DCMAKE_INCLUDE_PATH="${_dep_pfx}/include" \
+        -DCMAKE_LIBRARY_PATH="${_dep_pfx}/lib" \
+        -DCMAKE_C_COMPILER=/usr/bin/clang \
+        -DBUILD_SHARED_LIBS=ON \
+        -DBUILD_TESTS=OFF \
+        -DBUILD_CLI=OFF \
+        -DUSE_SSH=libssh2 \
+        -DUSE_HTTPS=OpenSSL \
+        -DUSE_HTTP_PARSER=llhttp \
+        -DREGEX_BACKEND=pcre2
+    /opt/pacman/bin/cmake --build build -j"$(sysctl -n hw.ncpu)"
+}
+
+package() {
+    export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    DESTDIR="$pkgdir" /opt/pacman/bin/cmake --install build
+    /opt/pacman/bin/install -Dm644 "$srcdir/libgit2-${pkgver}/COPYING" \
+        "$pkgdir/opt/pacman/share/licenses/$pkgname/LICENSE"
+
+    find "$pkgdir/opt/pacman" -type f ! -type l \( -perm -111 -o -name "*.dylib" \) | while IFS= read -r f; do
+        if /usr/bin/file -b "$f" | grep -q "Mach-O"; then
+            /usr/bin/codesign --force --sign - "$f" 2>/dev/null || true
+        fi
+    done
+    chgrp -R admin "$pkgdir" 2>/dev/null || true
+}

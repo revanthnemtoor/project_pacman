@@ -1,0 +1,73 @@
+# Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
+pkgname=nmap
+pkgver=7.993
+pkgrel=1
+pkgdesc="Utility for network discovery and security auditing"
+arch=('darwin_x86_64' 'darwin_arm64')
+url="https://nmap.org/"
+license=('NPSL-0.95')
+depends=('liblinear' 'libpcap' 'libssh2' 'openssl' 'pcre2' 'zlib')
+options=('!strip' '!debug' '!libtool')
+source=("https://nmap.org/dist/nmap-${pkgver}.tar.bz2")
+sha256sums=('SKIP')
+
+build() {
+    cd "$srcdir/nmap-${pkgver}"
+    local _arch="x86_64"
+    [[ "$CARCH" == "darwin_arm64" ]] && _arch="arm64"
+    local _sdk="$(xcrun --show-sdk-path)"
+    local _dep_pfx="/opt/pacman"
+    [[ "$(uname -m)" != "arm64" && "$CARCH" == "darwin_arm64" && -d "/tmp/arm64_sysroot/opt/pacman" ]] && _dep_pfx="/tmp/arm64_sysroot/opt/pacman"
+
+    export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    export CC="/usr/bin/clang"
+    export CXX="/usr/bin/clang++"
+    export CPPFLAGS="-isysroot ${_sdk}"
+    export CFLAGS="-O2 -arch ${_arch} -isysroot ${_sdk}"
+    export CXXFLAGS="-O2 -arch ${_arch} -isysroot ${_sdk}"
+    export LDFLAGS="-arch ${_arch} -L${_dep_pfx}/lib -Wl,-rpath,/opt/pacman/lib -isysroot ${_sdk}"
+
+    local -a _cross_flags=()
+    if [[ "$(uname -m)" != "${_arch}" && "${_arch}" == "arm64" ]]; then
+        _cross_flags=(--build=x86_64-apple-darwin24.0.0 --host=aarch64-apple-darwin24.0.0)
+    fi
+
+    ./configure \
+        "${_cross_flags[@]}" \
+        --prefix=/opt/pacman \
+        --mandir=/opt/pacman/share/man \
+        --with-libpcap="${_dep_pfx}" \
+        --with-openssl="${_dep_pfx}" \
+        --with-libpcre="${_dep_pfx}" \
+        --with-libssh2="${_dep_pfx}" \
+        --with-libz="${_dep_pfx}" \
+        --with-liblinear="${_dep_pfx}" \
+        LIBLINEAR_LIBS="-llinear" \
+        --with-liblua=included \
+        --with-libdnet=included \
+        --without-zenmap \
+        --without-ndiff \
+        --without-nmap-update
+    # Ensure bundled liblua 5.4 headers take precedence over system /opt/pacman/include lua 5.5
+    python3 -c '
+from pathlib import Path
+p = Path("Makefile")
+t = p.read_text()
+t = t.replace("CPPFLAGS = ", "CPPFLAGS = -I$(top_srcdir)/liblua ", 1)
+p.write_text(t)
+'
+    make -j"$(sysctl -n hw.ncpu)"
+}
+
+package() {
+    cd "$srcdir/nmap-${pkgver}"
+    make DESTDIR="$pkgdir" install
+    /opt/pacman/bin/install -Dm644 LICENSE "$pkgdir/opt/pacman/share/licenses/$pkgname/LICENSE"
+
+    find "$pkgdir/opt/pacman" -type f ! -type l \( -perm -111 -o -name "*.dylib" \) | while IFS= read -r f; do
+        if /usr/bin/file -b "$f" | grep -q "Mach-O"; then
+            /usr/bin/codesign --force --sign - "$f" 2>/dev/null || true
+        fi
+    done
+    chgrp -R admin "$pkgdir" 2>/dev/null || true
+}
