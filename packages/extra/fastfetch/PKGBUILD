@@ -1,11 +1,12 @@
 # Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
 pkgname=fastfetch
-pkgver=2.38.0
+pkgver=2.72.0
 pkgrel=1
 pkgdesc="Like neofetch, but much faster because written in C"
 arch=('darwin_x86_64' 'darwin_arm64')
 url="https://github.com/fastfetch-cli/fastfetch"
 license=('MIT')
+depends=('yyjson')
 options=('!strip' '!debug' '!libtool')
 source=("https://github.com/fastfetch-cli/fastfetch/archive/refs/tags/${pkgver}.tar.gz")
 sha256sums=('SKIP')
@@ -13,6 +14,8 @@ sha256sums=('SKIP')
 build() {
   export PATH="/opt/pacman/bin:/opt/homebrew/bin:/opt/homebrew/opt/gettext/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   export PKG_CONFIG_PATH="/opt/pacman/lib/pkgconfig:/opt/pacman/share/pkgconfig"
+  export CC="${CC:-/usr/bin/clang}"
+  export CXX="${CXX:-/usr/bin/clang++}"
   export CPPFLAGS="-I/opt/pacman/include"
   export CFLAGS="-O2 -I/opt/pacman/include"
   export CXXFLAGS="-O2 -I/opt/pacman/include"
@@ -20,7 +23,7 @@ build() {
   local _jobs
   _jobs="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
   local _cmake
-  _cmake="$(PATH="/opt/pacman/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" command -v cmake)"
+  _cmake="$(command -v cmake)"
   cd "${srcdir}/fastfetch-${pkgver}"
   "${_cmake}" -B _build \
     -DCMAKE_BUILD_TYPE=Release \
@@ -34,7 +37,7 @@ build() {
 
 package() {
   local _cmake
-  _cmake="$(PATH="/opt/pacman/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" command -v cmake)"
+  _cmake="$(command -v cmake)"
   cd "${srcdir}/fastfetch-${pkgver}"
   DESTDIR="${pkgdir}" "${_cmake}" --install _build
 

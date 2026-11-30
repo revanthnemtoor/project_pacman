@@ -1,7 +1,7 @@
 # Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
 pkgname=sd
 pkgver=1.1.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Intuitive find & replace CLI (sed alternative)"
 arch=('darwin_x86_64' 'darwin_arm64')
 url="https://github.com/chmln/sd"
@@ -14,9 +14,9 @@ build() {
     cd "$srcdir/sd-${pkgver}"
     local _sdk="$(xcrun --show-sdk-path)"
     local _cargo="/opt/pacman/bin/cargo"
-    for _cg in /opt/pacman/bin/cargo "$HOME/.cargo/bin/cargo" /opt/homebrew/bin/cargo /usr/local/bin/cargo /opt/local/bin/cargo "$(command -v cargo 2>/dev/null)"; do [[ -x "$_cg" ]] && { _cargo="$_cg"; break; }; done
-    export PATH="/opt/pacman/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-    export CC="/usr/bin/clang"
+    for _cg in /opt/pacman/bin/cargo /tmp/arm64_toolchain/cargo/bin/cargo "$HOME/.cargo/bin/cargo" /opt/homebrew/bin/cargo /usr/local/bin/cargo /opt/local/bin/cargo "$(command -v cargo 2>/dev/null)"; do [[ -x "$_cg" ]] && { _cargo="$_cg"; break; }; done
+    export PATH="/opt/pacman/bin:/tmp/arm64_toolchain/cargo/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    export CC="${CC:-/usr/bin/clang}"
     export SDKROOT="${_sdk}"
     export RUSTFLAGS="-C link-arg=-Wl,-rpath,/opt/pacman/lib -C link-arg=-L/opt/pacman/lib"
 

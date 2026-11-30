@@ -1,6 +1,6 @@
 # Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
 pkgname=gh
-pkgver=2.67.0
+pkgver=2.106.0
 pkgrel=1
 pkgdesc="The GitHub CLI"
 arch=('darwin_x86_64' 'darwin_arm64')
@@ -15,7 +15,7 @@ build() {
     cd "$srcdir/cli-${pkgver}"
     local _goarch="amd64"
     [[ "$CARCH" == "darwin_arm64" ]] && _goarch="arm64"
-    export PATH="/opt/pacman/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    export PATH="/opt/pacman/bin:/tmp/arm64_toolchain/go/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     local _go="$(command -v go)"
     CGO_ENABLED=0 GOOS=darwin GOARCH="${_goarch}" \
         "$_go" build -trimpath -ldflags="-s -w -X github.com/cli/cli/v2/internal/build.Version=v${pkgver}" \

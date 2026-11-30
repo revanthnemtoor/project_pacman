@@ -1,7 +1,7 @@
 # Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
 pkgname=brotli
-pkgver=1.2.0
-pkgrel=1
+pkgver=1.2.1
+pkgrel=2
 pkgdesc="Generic-purpose lossless compression algorithm"
 arch=('darwin_x86_64' 'darwin_arm64')
 url="https://github.com/google/brotli"
@@ -20,7 +20,7 @@ build() {
   local _jobs
   _jobs="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
   local _cmake
-  _cmake="$(PATH="/opt/pacman/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" command -v cmake)"
+  _cmake="$(command -v cmake)"
   cd "${srcdir}/brotli-${pkgver}"
   "${_cmake}" -B _build \
     -DCMAKE_BUILD_TYPE=Release \
@@ -34,7 +34,7 @@ build() {
 
 package() {
   local _cmake
-  _cmake="$(PATH="/opt/pacman/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" command -v cmake)"
+  _cmake="$(command -v cmake)"
   cd "${srcdir}/brotli-${pkgver}"
   DESTDIR="${pkgdir}" "${_cmake}" --install _build
 

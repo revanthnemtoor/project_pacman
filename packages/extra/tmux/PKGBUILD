@@ -1,11 +1,12 @@
 # Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
 pkgname=tmux
-pkgver=3.5a
-pkgrel=1
+pkgver=3.8
+pkgrel=2
 pkgdesc="Terminal multiplexer"
 arch=('darwin_x86_64' 'darwin_arm64')
 url="https://github.com/tmux/tmux"
 license=('ISC')
+depends=('jemalloc' 'libevent' 'ncurses' 'utf8proc')
 options=('!strip' '!debug' '!libtool')
 source=("https://github.com/tmux/tmux/releases/download/${pkgver}/tmux-${pkgver}.tar.gz")
 sha256sums=('SKIP')
@@ -20,7 +21,7 @@ build() {
   local _jobs
   _jobs="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
   cd "${srcdir}/tmux-${pkgver}"
-  ./configure --prefix=/opt/pacman --enable-utf8proc
+  ./configure --prefix=/opt/pacman --enable-utf8proc --enable-jemalloc
   make -j"${_jobs}"
 }
 

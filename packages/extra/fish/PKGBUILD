@@ -1,19 +1,22 @@
 # Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
 pkgname=fish
-pkgver=4.0.0
-pkgrel=1
+pkgver=4.9.3
+pkgrel=2
 pkgdesc="Smart and user friendly shell intended mostly for interactive use"
 arch=('darwin_x86_64' 'darwin_arm64')
 url="https://fishshell.com/"
 license=('GPL-2.0-only')
+depends=('pcre2')
 options=('!strip' '!debug')
 source=("https://github.com/fish-shell/fish-shell/releases/download/${pkgver}/fish-${pkgver}.tar.xz")
 sha256sums=('SKIP')
 
 build() {
   local _cmake
-  _cmake="$(PATH="/opt/pacman/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" command -v cmake)"
-  export PATH="/opt/pacman/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+  _cmake="$(command -v cmake)"
+  export PATH="/opt/pacman/bin:/tmp/arm64_toolchain/cargo/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:$PATH"
+  export PKG_CONFIG_PATH="/opt/pacman/lib/pkgconfig:/opt/pacman/share/pkgconfig"
+  export LDFLAGS="${LDFLAGS:--L/opt/pacman/lib -Wl,-rpath,/opt/pacman/lib}"
   cd "${srcdir}/fish-${pkgver}"
   /usr/bin/sed -i '' 's/install(SCRIPT CODE/install(CODE/g' cmake/Install.cmake 2>/dev/null || true
   "${_cmake}" -B _build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/opt/pacman -DCMAKE_PREFIX_PATH=/opt/pacman
@@ -22,7 +25,7 @@ build() {
 
 package() {
   local _cmake
-  _cmake="$(PATH="/opt/pacman/bin:/opt/homebrew/bin:/usr/local/bin:$PATH" command -v cmake)"
+  _cmake="$(command -v cmake)"
   cd "${srcdir}/fish-${pkgver}"
   DESTDIR="${pkgdir}" "${_cmake}" --install _build
   if [ -d "${pkgdir}/opt/pacman" ]; then
