@@ -179,9 +179,117 @@ mkdir -p \
     "$PACMAN_PREFIX/var/cache/pacman/pkg" \
     "$PACMAN_PREFIX/var/log"
 
+export PATH="/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:$PATH:$PACMAN_PREFIX/bin"
+
+BOOTSTRAP_MODE="source"
+BOOTSTRAP_DEP_PKGS=()
+BOOTSTRAP_PACMAN_PKG=""
+
+if [ "${BOOTSTRAP_FROM_SOURCE:-0}" != "1" ] \
+    && [ "$PACMAN_PREFIX" = "/opt/pacman" ] \
+    && [ -f "$PROJECT_DIR/core/core-${DARWIN_ARCH}.db.tar.gz" ] \
+    && command -v zstd >/dev/null 2>&1 \
+    && command -v python3 >/dev/null 2>&1; then
+    BOOTSTRAP_MODE="prebuilt"
+    echo "-> Bootstrapping pacman runtime closure from prebuilt core packages ($DARWIN_ARCH)..."
+
+    BOOTSTRAP_LIST="$(python3 - "$PROJECT_DIR/core" "$DARWIN_ARCH" << 'PYEOF'
+import os
+import re
+import sys
+import tarfile
+
+core_dir, arch = sys.argv[1], sys.argv[2]
+db_path = os.path.join(core_dir, f"core-{arch}.db.tar.gz")
+
+with tarfile.open(db_path, "r:gz") as tf:
+    pkgs = {}
+    provides = {}
+    for member in tf.getmembers():
+        if not member.name.endswith("/desc"):
+            continue
+        text = tf.extractfile(member).read().decode("utf-8", "replace")
+        sections = {}
+        cur = None
+        for line in text.splitlines():
+            if line.startswith("%") and line.endswith("%"):
+                cur = line.strip("%")
+                sections[cur] = []
+            elif cur and line:
+                sections[cur].append(line)
+        name = sections["NAME"][0]
+        pkgs[name] = {
+            "filename": sections["FILENAME"][0],
+            "depends": sections.get("DEPENDS", []),
+        }
+        for prov in sections.get("PROVIDES", []):
+            pname = re.split(r"[<>=]", prov)[0]
+            provides.setdefault(pname, []).append(name)
+
+def resolve_dep(dep):
+    base = re.split(r"[<>=]", dep)[0]
+    if base in pkgs:
+        return base
+    if base in provides:
+        return provides[base][0]
+    # Soname deps (e.g. libarchive.so=13-64) may duplicate a package already in depends
+    if ".so" in base or ".dylib" in base:
+        return None
+    raise RuntimeError(f"Missing core bootstrap dependency: {dep}")
+
+seen = set()
+stack = [seed for seed in ("pacman", "ncurses", "mpfr", "pcre2") if seed in pkgs]
+while stack:
+    cur = stack.pop()
+    if cur in seen:
+        continue
+    seen.add(cur)
+    for dep in pkgs[cur]["depends"]:
+        target = resolve_dep(dep)
+        if target and target not in seen:
+            stack.append(target)
+
+for name in sorted(seen):
+    pkg_file = os.path.join(core_dir, pkgs[name]["filename"])
+    if not os.path.isfile(pkg_file):
+        raise RuntimeError(f"Missing prebuilt package archive: {pkg_file}")
+    role = "PACMAN" if name == "pacman" else "DEP"
+    print(f"{role}\t{pkg_file}")
+PYEOF
+)"
+
+    while IFS=$'\t' read -r role pkg_file; do
+        [ -n "$pkg_file" ] || continue
+        if [ "$role" = "PACMAN" ]; then
+            BOOTSTRAP_PACMAN_PKG="$pkg_file"
+        else
+            BOOTSTRAP_DEP_PKGS+=("$pkg_file")
+        fi
+    done <<< "$BOOTSTRAP_LIST"
+
+    if [ -z "$BOOTSTRAP_PACMAN_PKG" ] || [ "${#BOOTSTRAP_DEP_PKGS[@]}" -eq 0 ]; then
+        echo "Error: Failed to resolve prebuilt pacman bootstrap packages."
+        exit 1
+    fi
+
+    echo "   Extracting ${#BOOTSTRAP_DEP_PKGS[@]} runtime dependencies + pacman into $PACMAN_PREFIX..."
+    for pkg_file in "${BOOTSTRAP_DEP_PKGS[@]}" "$BOOTSTRAP_PACMAN_PKG"; do
+        zstd -dc "$pkg_file" | tar -xpf - -C "$PACMAN_PREFIX" --strip-components=2 \
+            --exclude='.PKGINFO' \
+            --exclude='.BUILDINFO' \
+            --exclude='.MTREE' \
+            --exclude='.INSTALL' \
+            --exclude='.Changelog' \
+            --exclude='opt/pacman/share/info/dir'
+    done
+else
 # -----------------------------------------------------------------------------
 # 4. Clone & Patch Pacman Source inside $PROJECT_DIR/pacman
 # -----------------------------------------------------------------------------
+if ! command -v meson >/dev/null 2>&1 || ! command -v ninja >/dev/null 2>&1; then
+    echo "Error: Source bootstrap requires 'meson' and 'ninja' (or prebuilt core packages + 'zstd')."
+    exit 1
+fi
 PACMAN_SRC_DIR="$PROJECT_DIR/pacman"
 if [ ! -d "$PACMAN_SRC_DIR/src" ]; then
     echo "-> Cloning upstream pacman source into $PACMAN_SRC_DIR..."
@@ -433,7 +541,7 @@ PYEOF
 # 5. Build and Install Pacman via Meson + Ninja
 # -----------------------------------------------------------------------------
 echo "-> Building and installing pacman to $PACMAN_PREFIX..."
-export PATH="$PACMAN_PREFIX/bin:/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:$PATH"
+export PATH="/opt/homebrew/bin:/usr/local/bin:/opt/local/bin:$PATH:$PACMAN_PREFIX/bin"
 
 PKG_DIRS=""
 for d in \
@@ -475,6 +583,7 @@ if [ ! -f build/build.ninja ]; then
         -Dgpgme=enabled
 fi
 ninja -C build install
+fi
 
 # -----------------------------------------------------------------------------
 # 6. Activate Pre-Built Architecture Repo Databases (No repo-add Needed)
@@ -570,28 +679,35 @@ EOF
 cp "$PACMAN_PREFIX/etc/pacman.conf" "$PROJECT_DIR/configs/pacman.conf" 2>/dev/null || true
 
 # Ensure makepkg.conf has CARCH set to current darwin architecture and !strip
-if [ -f "$PACMAN_PREFIX/etc/makepkg.conf" ]; then
+configure_makepkg_conf() {
+    local makepkg_conf="$PACMAN_PREFIX/etc/makepkg.conf"
+    [ -f "$makepkg_conf" ] || return 0
+
+    local -a sed_inplace
     if sed --version 2>/dev/null | grep -q GNU; then
-        SED_INPLACE=(-i)
+        sed_inplace=(-i)
     else
-        SED_INPLACE=(-i '')
+        sed_inplace=(-i '')
     fi
-    sed "${SED_INPLACE[@]}" "s/^CARCH=.*/CARCH=\"$DARWIN_ARCH\"/" "$PACMAN_PREFIX/etc/makepkg.conf" || true
-    sed "${SED_INPLACE[@]}" "s/^CHOST=.*/CHOST=\"$CHOST\"/" "$PACMAN_PREFIX/etc/makepkg.conf" || true
-    sed "${SED_INPLACE[@]}" "s/^OPTIONS=(strip /OPTIONS=(!strip /" "$PACMAN_PREFIX/etc/makepkg.conf" || true
-    sed "${SED_INPLACE[@]}" 's|^PURGE_TARGETS=.*|PURGE_TARGETS=(usr/{,share}/info/dir opt/pacman/share/info/dir .packlist *.pod)|' "$PACMAN_PREFIX/etc/makepkg.conf" || true
-    GIT_USER_NAME="$(git config user.name 2>/dev/null || true)"
-    GIT_USER_EMAIL="$(git config user.email 2>/dev/null || true)"
-    if [ -n "$GIT_USER_NAME" ] && [ -n "$GIT_USER_EMAIL" ]; then
-        RESOLVED_PACKAGER="$GIT_USER_NAME <$GIT_USER_EMAIL>"
-    elif [ -n "$GIT_USER_NAME" ]; then
-        RESOLVED_PACKAGER="$GIT_USER_NAME"
+    sed "${sed_inplace[@]}" "s/^CARCH=.*/CARCH=\"$DARWIN_ARCH\"/" "$makepkg_conf" || true
+    sed "${sed_inplace[@]}" "s/^CHOST=.*/CHOST=\"$CHOST\"/" "$makepkg_conf" || true
+    sed "${sed_inplace[@]}" "s/^OPTIONS=(strip /OPTIONS=(!strip /" "$makepkg_conf" || true
+    sed "${sed_inplace[@]}" 's|^PURGE_TARGETS=.*|PURGE_TARGETS=(usr/{,share}/info/dir opt/pacman/share/info/dir .packlist *.pod)|' "$makepkg_conf" || true
+    sed "${sed_inplace[@]}" "s|^PKGEXT=.*|PKGEXT='.pkg.tar.zst'|" "$makepkg_conf" || true
+    local git_user_name git_user_email resolved_packager packager_val
+    git_user_name="$(git config user.name 2>/dev/null || true)"
+    git_user_email="$(git config user.email 2>/dev/null || true)"
+    if [ -n "$git_user_name" ] && [ -n "$git_user_email" ]; then
+        resolved_packager="$git_user_name <$git_user_email>"
+    elif [ -n "$git_user_name" ]; then
+        resolved_packager="$git_user_name"
     else
-        RESOLVED_PACKAGER="Revanth Reddy Nemtoor <developerrevanth123@gmail.com>"
+        resolved_packager="Revanth Reddy Nemtoor <developerrevanth123@gmail.com>"
     fi
-    PACKAGER_VAL="${PACKAGER:-$RESOLVED_PACKAGER}"
-    sed "${SED_INPLACE[@]}" "s/^#*PACKAGER=.*/PACKAGER=\"$PACKAGER_VAL\"/" "$PACMAN_PREFIX/etc/makepkg.conf" || true
-fi
+    packager_val="${PACKAGER:-$resolved_packager}"
+    sed "${sed_inplace[@]}" "s/^#*PACKAGER=.*/PACKAGER=\"$packager_val\"/" "$makepkg_conf" || true
+}
+configure_makepkg_conf
 
 # -----------------------------------------------------------------------------
 # 8. Configure PATH (Fish, Zsh, Bash) based on user selection
@@ -607,7 +723,7 @@ elif [ "$PATH_PRIORITY" = "append" ]; then
     FISH_CONFIG="$HOME/.config/fish/config.fish"
     mkdir -p "$(dirname "$FISH_CONFIG")"
     if [ -f "$FISH_CONFIG" ]; then
-        grep -v "$PACMAN_PREFIX/bin" "$FISH_CONFIG" | grep -v "# Pacman for macOS" > "${FISH_CONFIG}.tmp" || true
+        /usr/bin/grep -v "$PACMAN_PREFIX/bin" "$FISH_CONFIG" | /usr/bin/grep -v "# Pacman for macOS" > "${FISH_CONFIG}.tmp" || true
         {
             cat "${FISH_CONFIG}.tmp"
             echo ""
@@ -651,7 +767,7 @@ else
     FISH_CONFIG="$HOME/.config/fish/config.fish"
     mkdir -p "$(dirname "$FISH_CONFIG")"
     if [ -f "$FISH_CONFIG" ]; then
-        grep -v "$PACMAN_PREFIX/bin" "$FISH_CONFIG" | grep -v "# Pacman for macOS" > "${FISH_CONFIG}.tmp" || true
+        /usr/bin/grep -v "$PACMAN_PREFIX/bin" "$FISH_CONFIG" | /usr/bin/grep -v "# Pacman for macOS" > "${FISH_CONFIG}.tmp" || true
         {
             echo "# Pacman for macOS (Highest Priority in PATH)"
             echo "fish_add_path -g -p -m -P $PACMAN_PREFIX/bin $PACMAN_PREFIX/sbin"
@@ -690,17 +806,41 @@ else
 fi
 
 # -----------------------------------------------------------------------------
-# 9. Sync Package Databases & Register Pacman Package
+# 9. Initialize Keyring, Register Bootstrap Packages & Sync Databases
 # -----------------------------------------------------------------------------
-if [ "${SKIP_INITIAL_SYNC:-0}" != "1" ]; then
-    echo "-> Synchronizing package databases..."
-    "$PACMAN_PREFIX/bin/pacman" -Sy || echo "   (Note: initial sync skipped or deferred until keyring setup)"
+echo "-> Initializing pacman keyring..."
+if [ ! -f "$PACMAN_PREFIX/etc/pacman.d/gnupg/trustdb.gpg" ]; then
+    "$PACMAN_PREFIX/bin/pacman-key" --init
 fi
 
-PACMAN_PKG="$(ls "$PROJECT_DIR/core/pacman-"*"-$DARWIN_ARCH.pkg.tar.zst" 2>/dev/null | head -n1 || true)"
-if [ -n "$PACMAN_PKG" ] && [ -f "$PACMAN_PKG" ]; then
-    echo "-> Registering pacman package into local ALPM database via pacman -U..."
-    "$PACMAN_PREFIX/bin/pacman" -U "$PACMAN_PKG" --overwrite "*" --noconfirm 2>/dev/null || true
+PACKAGER_KEY_FILE="$PROJECT_DIR/configs/packager-key.asc"
+if [ -f "$PACKAGER_KEY_FILE" ]; then
+    "$PACMAN_PREFIX/bin/pacman-key" --add "$PACKAGER_KEY_FILE"
+    PACKAGER_FPR="$("$PACMAN_PREFIX/bin/gpg" --homedir "$PACMAN_PREFIX/etc/pacman.d/gnupg" --show-keys --with-colons "$PACKAGER_KEY_FILE" 2>/dev/null | awk -F: '/^fpr:/ {print $10; exit}')"
+    if [ -n "$PACKAGER_FPR" ]; then
+        "$PACMAN_PREFIX/bin/pacman-key" --lsign-key "$PACKAGER_FPR"
+    fi
+fi
+
+if [ "$BOOTSTRAP_MODE" = "prebuilt" ]; then
+    echo "-> Registering ${#BOOTSTRAP_DEP_PKGS[@]} dependencies (--asdeps) + pacman in local ALPM database..."
+    "$PACMAN_PREFIX/bin/pacman" -U --asdeps --overwrite "*" --noconfirm "${BOOTSTRAP_DEP_PKGS[@]}"
+    "$PACMAN_PREFIX/bin/pacman" -U --asexplicit --overwrite "*" --noconfirm "$BOOTSTRAP_PACMAN_PKG"
+    rm -f "$PACMAN_PREFIX/etc/pacman.conf.pacnew" \
+          "$PACMAN_PREFIX/etc/makepkg.conf.pacnew" \
+          "$PACMAN_PREFIX/etc/pacman.d/mirrorlist.pacnew"
+    configure_makepkg_conf
+else
+    PACMAN_PKG="$(ls "$PROJECT_DIR/core/pacman-"[0-9]*"-$DARWIN_ARCH.pkg.tar.zst" 2>/dev/null | head -n1 || true)"
+    if [ -n "$PACMAN_PKG" ] && [ -f "$PACMAN_PKG" ]; then
+        echo "-> Registering pacman package into local ALPM database via pacman -U..."
+        "$PACMAN_PREFIX/bin/pacman" -U "$PACMAN_PKG" --overwrite "*" --noconfirm
+    fi
+fi
+
+if [ "${SKIP_INITIAL_SYNC:-0}" != "1" ]; then
+    echo "-> Synchronizing package databases..."
+    "$PACMAN_PREFIX/bin/pacman" -Sy
 fi
 
 echo ""
