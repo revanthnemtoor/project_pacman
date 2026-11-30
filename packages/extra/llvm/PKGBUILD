@@ -1,0 +1,279 @@
+# Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
+pkgbase=llvm
+pkgname=('llvm-libs' 'clang' 'llvm')
+pkgver=23.1.6
+pkgrel=2
+pkgdesc="LLVM Compiler Infrastructure, Clang C/C++/ObjC compiler, LLD linker, and compiler-rt sanitizer runtimes"
+arch=('darwin_x86_64' 'darwin_arm64')
+url="https://llvm.org/"
+license=('Apache-2.0 WITH LLVM-exception')
+options=('!strip' '!debug')
+source=("https://github.com/llvm/llvm-project/releases/download/llvmorg-${pkgver}/llvm-project-${pkgver}.src.tar.xz")
+sha256sums=('SKIP')
+
+build() {
+  local _src="${srcdir}/llvm-project-${pkgver}.src"
+  local _sdk
+  _sdk="$(xcrun --show-sdk-path)"
+  local _jobs
+  _jobs="$(sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+  local _host_arch
+  _host_arch="$(uname -m)"
+  local _target_arch="x86_64"
+  [[ "${CARCH:-}" == "darwin_arm64" ]] && _target_arch="arm64"
+  local _is_xcompile=0
+  [[ "${_host_arch}" != "${_target_arch}" ]] && _is_xcompile=1
+
+  export PATH="/opt/pacman/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  local _cc="/usr/bin/clang"
+  local _cxx="/usr/bin/clang++"
+  local _cmake="/opt/pacman/bin/cmake"
+  local _ninja="/opt/pacman/bin/ninja"
+
+  local _llvm_major="${pkgver%%.*}"
+
+  local -a _common_cmake=(
+    -G Ninja
+    -DCMAKE_MAKE_PROGRAM="${_ninja}"
+    -DCMAKE_BUILD_TYPE=Release
+    -DCMAKE_INSTALL_PREFIX=/opt/pacman
+    -DCMAKE_OSX_SYSROOT="${_sdk}"
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0
+    -DCMAKE_OSX_ARCHITECTURES="${_target_arch}"
+    -DCMAKE_C_COMPILER="${_cc}"
+    -DCMAKE_CXX_COMPILER="${_cxx}"
+    -DCMAKE_AR=/usr/bin/ar
+    -DCMAKE_RANLIB=/usr/bin/ranlib
+    -DCMAKE_NM=/usr/bin/nm
+    -DCMAKE_STRIP=/usr/bin/strip
+    -DCMAKE_INSTALL_NAME_TOOL=/usr/bin/install_name_tool
+    -DCMAKE_INSTALL_RPATH=/opt/pacman/lib
+    -DCMAKE_BUILD_WITH_INSTALL_NAME_DIR=OFF
+    -DCMAKE_INSTALL_NAME_DIR=/opt/pacman/lib
+    -DLLVM_NO_INSTALL_NAME_DIR_FOR_BUILD_TREE=ON
+    -DLLVM_ENABLE_PROJECTS="clang;lld"
+    -DLLVM_TARGETS_TO_BUILD="X86;AArch64"
+    -DLLVM_BUILD_LLVM_DYLIB=ON
+    -DLLVM_LINK_LLVM_DYLIB=ON
+    -DLLVM_INCLUDE_TESTS=OFF
+    -DLLVM_INCLUDE_EXAMPLES=OFF
+    -DLLVM_INCLUDE_BENCHMARKS=OFF
+    -DCLANG_INCLUDE_TESTS=OFF
+    -DLLVM_INSTALL_BINUTILS_SYMLINKS=OFF
+    -DLLVM_ENABLE_ZLIB=FORCE_ON
+    -DZLIB_LIBRARY="${_sdk}/usr/lib/libz.tbd"
+    -DZLIB_INCLUDE_DIR="${_sdk}/usr/include"
+    -DLLVM_ENABLE_ZSTD=OFF
+    -DLLVM_ENABLE_LIBXML2=OFF
+    -DLLVM_ENABLE_TERMINFO=OFF
+    -DLLVM_ENABLE_LIBEDIT=OFF
+    -DLLVM_ENABLE_CURL=OFF
+    -DLLVM_ENABLE_HTTPLIB=OFF
+    -DLLVM_PARALLEL_LINK_JOBS=2
+    -DDEFAULT_SYSROOT="${_sdk}"
+  )
+
+  if (( _is_xcompile )); then
+    # Cross-compiling llvm+clang+lld for arm64 on x86_64 host:
+    # 1) Reuse or build host native llvm-tblgen & clang-tblgen
+    local _native_tools="/tmp/arm64_toolchain/llvm_native_tools"
+    if [[ ! -x "${_native_tools}/bin/llvm-tblgen" || ! -x "${_native_tools}/bin/clang-tblgen" ]]; then
+      "${_cmake}" -S "${_src}/llvm" -B "${srcdir}/_native_tblgen" -G Ninja \
+        -DCMAKE_MAKE_PROGRAM="${_ninja}" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_OSX_SYSROOT="${_sdk}" \
+        -DCMAKE_OSX_ARCHITECTURES="${_host_arch}" \
+        -DCMAKE_C_COMPILER="${_cc}" \
+        -DCMAKE_CXX_COMPILER="${_cxx}" \
+        -DLLVM_ENABLE_PROJECTS="clang" \
+        -DLLVM_TARGETS_TO_BUILD="X86;AArch64" \
+        -DLLVM_ENABLE_ZLIB=OFF \
+        -DLLVM_ENABLE_ZSTD=OFF \
+        -DLLVM_ENABLE_LIBXML2=OFF \
+        -DLLVM_ENABLE_TERMINFO=OFF \
+        -DLLVM_INCLUDE_TESTS=OFF \
+        -DLLVM_INCLUDE_EXAMPLES=OFF \
+        -DLLVM_INCLUDE_BENCHMARKS=OFF
+      "${_cmake}" --build "${srcdir}/_native_tblgen" -j "${_jobs}" --target llvm-tblgen clang-tblgen
+      mkdir -p "${_native_tools}/bin"
+      cp "${srcdir}/_native_tblgen/bin/llvm-tblgen" "${srcdir}/_native_tblgen/bin/clang-tblgen" "${_native_tools}/bin/"
+    fi
+
+    "${_cmake}" -S "${_src}/llvm" -B "${srcdir}/_build" \
+      "${_common_cmake[@]}" \
+      -DCMAKE_SYSTEM_NAME=Darwin \
+      -DCMAKE_SYSTEM_PROCESSOR="${_target_arch}" \
+      -DLLVM_HOST_TRIPLE="${_target_arch}-apple-darwin24" \
+      -DLLVM_NATIVE_TOOL_DIR="${_native_tools}/bin"
+    "${_cmake}" --build "${srcdir}/_build" -j "${_jobs}"
+  else
+    "${_cmake}" -S "${_src}/llvm" -B "${srcdir}/_build" \
+      "${_common_cmake[@]}"
+    "${_cmake}" --build "${srcdir}/_build" -j "${_jobs}"
+
+    # Cache native tablegen tools for subsequent arm64 cross-builds
+    mkdir -p /tmp/arm64_toolchain/llvm_native_tools/bin
+    cp -f "${srcdir}/_build/bin/llvm-tblgen" "${srcdir}/_build/bin/clang-tblgen" \
+      /tmp/arm64_toolchain/llvm_native_tools/bin/ 2>/dev/null || true
+  fi
+
+  # Build compiler-rt standalone for exact target architecture (no i386/universal slices)
+  local _rt_cc="${_cc}"
+  local _rt_cxx="${_cxx}"
+  if (( _is_xcompile )) && [[ -x /opt/pacman/bin/clang && -x /opt/pacman/bin/clang++ ]]; then
+    _rt_cc="/opt/pacman/bin/clang"
+    _rt_cxx="/opt/pacman/bin/clang++"
+  fi
+
+  "${_cmake}" -S "${_src}/compiler-rt" -B "${srcdir}/_rt_build" -G Ninja \
+    -DCMAKE_MAKE_PROGRAM="${_ninja}" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_SYSTEM_NAME=Darwin \
+    -DCMAKE_SYSTEM_PROCESSOR="${_target_arch}" \
+    -DCMAKE_C_COMPILER="${_rt_cc}" \
+    -DCMAKE_CXX_COMPILER="${_rt_cxx}" \
+    -DCMAKE_OSX_SYSROOT="${_sdk}" \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+    -DCMAKE_OSX_ARCHITECTURES="${_target_arch}" \
+    -DCMAKE_AR=/usr/bin/ar \
+    -DCMAKE_RANLIB=/usr/bin/ranlib \
+    -DCMAKE_INSTALL_NAME_TOOL=/usr/bin/install_name_tool \
+    -DCMAKE_INSTALL_PREFIX="/opt/pacman/lib/clang/${_llvm_major}" \
+    -DLLVM_CMAKE_DIR="${srcdir}/_build/lib/cmake/llvm" \
+    -DCOMPILER_RT_INSTALL_PATH="/opt/pacman/lib/clang/${_llvm_major}" \
+    -DCOMPILER_RT_INCLUDE_TESTS=OFF \
+    -DCOMPILER_RT_BUILD_BUILTINS=ON \
+    -DCOMPILER_RT_BUILD_SANITIZERS=ON \
+    -DCOMPILER_RT_BUILD_PROFILE=ON \
+    -DCOMPILER_RT_BUILD_XRAY=OFF \
+    -DCOMPILER_RT_BUILD_LIBFUZZER=OFF \
+    -DCOMPILER_RT_BUILD_MEMPROF=OFF \
+    -DCOMPILER_RT_BUILD_ORC=OFF \
+    -DCOMPILER_RT_BUILD_CTX_PROFILE=OFF \
+    -DCOMPILER_RT_ENABLE_IOS=OFF \
+    -DCOMPILER_RT_ENABLE_WATCHOS=OFF \
+    -DCOMPILER_RT_ENABLE_TVOS=OFF \
+    -DCOMPILER_RT_ENABLE_MACCATALYST=OFF \
+    -DDARWIN_osx_BUILTIN_ARCHS="${_target_arch}" \
+    -DDARWIN_osx_ARCHS="${_target_arch}" \
+    -DDARWIN_macosx_CACHED_SYSROOT="${_sdk}"
+  "${_cmake}" --build "${srcdir}/_rt_build" -j "${_jobs}"
+}
+
+_llvm_stage() {
+  local _stage="${srcdir}/_stage"
+  local _cmake="/opt/pacman/bin/cmake"
+
+  rm -rf "${_stage}"
+  DESTDIR="${_stage}" "${_cmake}" --install "${srcdir}/_build"
+  if [[ -d "${srcdir}/_rt_build" ]]; then
+    DESTDIR="${_stage}" "${_cmake}" --install "${srcdir}/_rt_build"
+  fi
+
+  # Ensure zero file collisions with core/gcc or core/binutils
+  rm -f "${_stage}"/opt/pacman/bin/{cc,c++,cpp,gcc,g++,ld,ar,ranlib,nm,strip,strings,objdump,readelf}
+
+  # Strip local symbols before ad-hoc signing (keep compiler-rt runtimes intact)
+  find "${_stage}/opt/pacman" -type f ! -type l -not -path '*/lib/clang/*' \( -perm -111 -o -name "*.dylib" -o -name "*.so" \) -print0 2>/dev/null | while IFS= read -r -d '' f; do
+    if /usr/bin/file "$f" 2>/dev/null | grep -q "Mach-O"; then
+      /usr/bin/strip -x "$f" 2>/dev/null || true
+    fi
+  done
+
+  # Ad-hoc codesign all Mach-O binaries & dylibs
+  find "${_stage}/opt/pacman" -type f ! -type l \( -perm -111 -o -name "*.dylib" -o -name "*.so" \) -print0 2>/dev/null | while IFS= read -r -d '' f; do
+    if /usr/bin/file "$f" 2>/dev/null | grep -q "Mach-O"; then
+      /usr/bin/codesign --force --sign - "$f" 2>/dev/null || true
+    fi
+  done
+}
+
+_llvm_mv_glob() {
+  local _dest="$1"
+  shift
+  mkdir -p "${_dest}"
+  local f
+  for f in "$@"; do
+    if [[ -e "$f" || -L "$f" ]]; then
+      mv "$f" "${_dest}/"
+    fi
+  done
+}
+
+package_llvm-libs() {
+  pkgdesc="LLVM runtime shared libraries"
+  _llvm_stage
+
+  local _stage="${srcdir}/_stage/opt/pacman"
+  _llvm_mv_glob "${pkgdir}/opt/pacman/lib" \
+    "${_stage}"/lib/libLLVM*.dylib \
+    "${_stage}"/lib/libLTO*.dylib \
+    "${_stage}"/lib/libRemarks*.dylib
+}
+
+package_clang() {
+  pkgdesc="C language family frontend for LLVM (with LLD and compiler-rt sanitizers)"
+  depends=("llvm-libs=${pkgver}-${pkgrel}")
+  optdepends=('llvm: LLVM tools, headers, and static libraries')
+  provides=('lld' 'compiler-rt')
+
+  local _stage="${srcdir}/_stage/opt/pacman"
+  [[ -d "${_stage}" ]] || _llvm_stage
+
+  _llvm_mv_glob "${pkgdir}/opt/pacman/bin" \
+    "${_stage}"/bin/clang* \
+    "${_stage}"/bin/lld* \
+    "${_stage}"/bin/ld.lld \
+    "${_stage}"/bin/ld64.lld \
+    "${_stage}"/bin/wasm-ld \
+    "${_stage}"/bin/diagtool \
+    "${_stage}"/bin/hmaptool \
+    "${_stage}"/bin/analyze-build \
+    "${_stage}"/bin/intercept-build \
+    "${_stage}"/bin/scan-* \
+    "${_stage}"/bin/git-clang-format \
+    "${_stage}"/bin/set-xcode-analyzer \
+    "${_stage}"/bin/amdgpu-arch \
+    "${_stage}"/bin/nvptx-arch \
+    "${_stage}"/bin/offload-arch
+
+  _llvm_mv_glob "${pkgdir}/opt/pacman/lib" \
+    "${_stage}"/lib/libclang*.dylib \
+    "${_stage}"/lib/libclang*.a \
+    "${_stage}"/lib/liblld*.a \
+    "${_stage}"/lib/clang \
+    "${_stage}"/lib/libear \
+    "${_stage}"/lib/libscanbuild
+
+  _llvm_mv_glob "${pkgdir}/opt/pacman/lib/cmake" \
+    "${_stage}"/lib/cmake/clang \
+    "${_stage}"/lib/cmake/lld
+
+  _llvm_mv_glob "${pkgdir}/opt/pacman" \
+    "${_stage}"/libexec
+
+  _llvm_mv_glob "${pkgdir}/opt/pacman/include" \
+    "${_stage}"/include/clang \
+    "${_stage}"/include/clang-c \
+    "${_stage}"/include/lld
+
+  _llvm_mv_glob "${pkgdir}/opt/pacman/share" \
+    "${_stage}"/share/clang \
+    "${_stage}"/share/scan-build \
+    "${_stage}"/share/scan-view
+
+  _llvm_mv_glob "${pkgdir}/opt/pacman/share/man/man1" \
+    "${_stage}"/share/man/man1/scan-build.1
+}
+
+package_llvm() {
+  pkgdesc="LLVM compiler infrastructure (tools, headers, and static libraries)"
+  depends=("llvm-libs=${pkgver}-${pkgrel}")
+
+  local _stage="${srcdir}/_stage"
+  [[ -d "${_stage}/opt/pacman" ]] || _llvm_stage
+
+  mkdir -p "${pkgdir}/opt"
+  mv "${_stage}/opt/pacman" "${pkgdir}/opt/pacman"
+  rm -rf "${_stage}"
+}

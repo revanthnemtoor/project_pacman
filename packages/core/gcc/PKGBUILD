@@ -1,7 +1,7 @@
 # Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
 pkgname=gcc
 pkgver=14.2.0
-pkgrel=1
+pkgrel=2
 pkgdesc="The GNU Compiler Collection (native Darwin port for Intel & Apple Silicon)"
 arch=('darwin_x86_64' 'darwin_arm64')
 url="https://gcc.gnu.org"
@@ -10,14 +10,15 @@ depends=('zstd' 'zlib')
 optdepends=('binutils: for objdump, readelf, and inspection tools')
 provides=('gcc' 'gcc-libs')
 options=('!strip' '!libtool')
-source_darwin_x86_64=("https://ftp.gnu.org/gnu/gcc/gcc-${pkgver}/gcc-${pkgver}.tar.xz")
+source_darwin_x86_64=("https://github.com/iains/gcc-14-branch/archive/refs/tags/gcc-14.2-darwin-r2.tar.gz")
 source_darwin_arm64=("https://github.com/iains/gcc-14-branch/archive/refs/tags/gcc-14.2-darwin-r2.tar.gz")
-sha256sums_darwin_x86_64=('a7b39bc69cbf9e25826c5a60ab26477001f7c08d85cec04bc0e29cabed6f3cc9')
+sha256sums_darwin_x86_64=('SKIP')
 sha256sums_darwin_arm64=('SKIP')
 
 prepare() {
-    if [[ "$CARCH" == "darwin_arm64" ]]; then
-        mv -f "$srcdir/gcc-14-branch-gcc-14.2-darwin-r2" "$srcdir/gcc-$pkgver" 2>/dev/null || true
+    if [[ -d "$srcdir/gcc-14-branch-gcc-14.2-darwin-r2" ]]; then
+        rm -rf "$srcdir/gcc-$pkgver"
+        mv -f "$srcdir/gcc-14-branch-gcc-14.2-darwin-r2" "$srcdir/gcc-$pkgver"
     fi
     cd "$srcdir/gcc-$pkgver"
     if [[ ! -d gmp ]]; then
@@ -33,6 +34,188 @@ filtered = [l for l in lines if not any(k in l for k in ["_frame_info", "_frame_
 with open(path, "w") as f:
     f.writelines(filtered)
 '
+    fi
+
+    # Avoid non-private label inside .cfi_startproc with Apple Clang integrated assembler
+    if [[ -f libgcc/config/i386/i386-asm.h ]]; then
+        python3 -c '
+path = "libgcc/config/i386/i386-asm.h"
+txt = open(path).read()
+old = "#ifdef __GCC_HAVE_DWARF2_CFI_ASM"
+new = "#if defined(__GCC_HAVE_DWARF2_CFI_ASM) && !defined(__APPLE__)"
+if new not in txt and old in txt:
+    open(path, "w").write(txt.replace(old, new, 1))
+'
+    fi
+    if [[ -f libitm/config/generic/asmcfi.h ]]; then
+        python3 -c '
+path = "libitm/config/generic/asmcfi.h"
+txt = open(path).read()
+old = "#if defined(HAVE_AS_CFI_PSEUDO_OP) && defined(__GCC_HAVE_DWARF2_CFI_ASM)"
+new = "#if defined(HAVE_AS_CFI_PSEUDO_OP) && defined(__GCC_HAVE_DWARF2_CFI_ASM) && !defined(__APPLE__)"
+if new not in txt and old in txt:
+    open(path, "w").write(txt.replace(old, new, 1))
+'
+    fi
+
+    # Enable x86_64 Darwin 20-29 (macOS 11-26) in libsanitizer with pure-C++ dyld shared-cache lookup
+    if [[ -f libsanitizer/configure.tgt ]]; then
+        python3 -c '
+path = "libsanitizer/configure.tgt"
+txt = open(path).read()
+txt = txt.replace("x86_64-*-darwin2[01]*", "x86_64-*-darwin2[0-9]*")
+open(path, "w").write(txt)
+'
+    fi
+    if [[ -f libsanitizer/sanitizer_common/sanitizer_procmaps_mac.cpp ]]; then
+        python3 - << 'PYEOF'
+path = "libsanitizer/sanitizer_common/sanitizer_procmaps_mac.cpp"
+txt = open(path).read()
+if "GetDyldImageHeaderViaSharedCache" not in txt:
+    old = """static mach_header *dyld_hdr = 0;"""
+    new = """static const mach_header *dyld_hdr = 0;"""
+    assert old in txt
+    txt = txt.replace(old, new, 1)
+
+    old_hdr = """const mach_header *get_dyld_hdr() {
+  if (!dyld_hdr) {
+    // On macOS 13+, dyld itself has moved into the shared cache.  Looking it up
+    // via vm_region_recurse_64() causes spins/hangs/crashes.
+    // FIXME: find a way to do this compatible with GCC.
+    if (GetMacosAlignedVersion() >= MacosVersion(13, 0)) {
+        VReport(1,
+                "looking up the dyld image header in the shared cache on "
+                "macOS 13+ is not yet supported.  Falling back to "
+                "lookup via vm_region_recurse_64().\\n");
+        dyld_hdr = GetDyldImageHeaderViaVMRegion();
+    } else {
+      dyld_hdr = GetDyldImageHeaderViaVMRegion();
+    }
+    CHECK(dyld_hdr);
+  }
+
+  return dyld_hdr;
+}"""
+    new_hdr = """extern "C" {
+struct dyld_shared_cache_dylib_text_info {
+  u64 version;
+  u64 loadAddressUnslid;
+  u64 textSegmentSize;
+  unsigned char dylibUuid[16];
+  const char *path;
+  u64 textSegmentOffset;
+};
+extern void *_NSConcreteStackBlock[32];
+extern bool _dyld_get_shared_cache_uuid(unsigned char uuid[16]);
+extern const void *_dyld_get_shared_cache_range(size_t *length);
+extern intptr_t _dyld_get_image_slide(const struct mach_header *mh);
+extern int dyld_shared_cache_iterate_text(const unsigned char cacheUuid[16],
+                                          void *callback);
+}  // extern "C"
+
+struct DyldSharedCacheIterDesc {
+  unsigned long reserved;
+  unsigned long size;
+};
+
+struct DyldSharedCacheIterBlock {
+  void *isa;
+  int flags;
+  int reserved;
+  void (*invoke)(DyldSharedCacheIterBlock *,
+                 const dyld_shared_cache_dylib_text_info *);
+  const DyldSharedCacheIterDesc *descriptor;
+  uptr cacheStart;
+  const mach_header *dyldHdr;
+};
+
+static void DyldSharedCacheIterCallback(
+    DyldSharedCacheIterBlock *blk,
+    const dyld_shared_cache_dylib_text_info *info) {
+  if (info && info->version >= 2) {
+    const mach_header *hdr =
+        (const mach_header *)(blk->cacheStart + info->textSegmentOffset);
+    if (IsDyldHdr(hdr)) {
+      blk->dyldHdr = hdr;
+    }
+  }
+}
+
+static const mach_header *GetDyldImageHeaderViaSharedCache() {
+  unsigned char uuid[16];
+  if (!_dyld_get_shared_cache_uuid(uuid)) return nullptr;
+
+  size_t cacheLength = 0;
+  uptr cacheStart = (uptr)_dyld_get_shared_cache_range(&cacheLength);
+  if (!cacheStart || !cacheLength) return nullptr;
+
+  static const DyldSharedCacheIterDesc desc = {0,
+                                             sizeof(DyldSharedCacheIterBlock)};
+  DyldSharedCacheIterBlock blk = {_NSConcreteStackBlock,
+                                  0,
+                                  0,
+                                  DyldSharedCacheIterCallback,
+                                  &desc,
+                                  cacheStart,
+                                  nullptr};
+  int res = dyld_shared_cache_iterate_text(uuid, &blk);
+  if (res != 0) return nullptr;
+  return blk.dyldHdr;
+}
+
+const mach_header *get_dyld_hdr() {
+  if (!dyld_hdr) {
+    if (GetMacosAlignedVersion() >= MacosVersion(13, 0)) {
+      dyld_hdr = GetDyldImageHeaderViaSharedCache();
+      if (!dyld_hdr) {
+        dyld_hdr = GetDyldImageHeaderViaVMRegion();
+      }
+    } else {
+      dyld_hdr = GetDyldImageHeaderViaVMRegion();
+    }
+    CHECK(dyld_hdr);
+  }
+
+  return dyld_hdr;
+}"""
+    assert old_hdr in txt
+    txt = txt.replace(old_hdr, new_hdr, 1)
+
+    old_seg = """  if (((const load_command *)lc)->cmd == kLCSegment) {
+    const SegmentCommand* sc = (const SegmentCommand *)lc;
+    uptr base_virt_addr, addr_mask;
+    if (layout_data->current_image == kDyldImageIdx) {
+      base_virt_addr = (uptr)get_dyld_hdr();
+      // vmaddr is masked with 0xfffff because on macOS versions < 10.12,
+      // it contains an absolute address rather than an offset for dyld.
+      // To make matters even more complicated, this absolute address
+      // isn\x27t actually the absolute segment address, but the offset portion
+      // of the address is accurate when combined with the dyld base address,
+      // and the mask will give just this offset.
+      addr_mask = 0xfffff;
+    } else {
+      base_virt_addr =
+          (uptr)_dyld_get_image_vmaddr_slide(layout_data->current_image);
+      addr_mask = ~0;
+    }"""
+    new_seg = """  if (((const load_command *)lc)->cmd == kLCSegment) {
+    const SegmentCommand* sc = (const SegmentCommand *)lc;
+    if (internal_strcmp(sc->segname, "__LINKEDIT") == 0) {
+      return false;
+    }
+    uptr base_virt_addr, addr_mask;
+    if (layout_data->current_image == kDyldImageIdx) {
+      base_virt_addr = (uptr)_dyld_get_image_slide(get_dyld_hdr());
+      addr_mask = ~0;
+    } else {
+      base_virt_addr =
+          (uptr)_dyld_get_image_vmaddr_slide(layout_data->current_image);
+      addr_mask = ~0;
+    }"""
+    assert old_seg in txt
+    txt = txt.replace(old_seg, new_seg, 1)
+    open(path, "w").write(txt)
+PYEOF
     fi
     mkdir -p "$srcdir/build"
 }
@@ -153,6 +336,8 @@ WEOF
     fi
 
     if [[ ! -f Makefile ]]; then
+        CC="${CC:-/usr/bin/clang}" CXX="${CXX:-/usr/bin/clang++}" \
+        CFLAGS="-O2" CXXFLAGS="-O2" \
         "$srcdir/gcc-$pkgver/configure" \
             --prefix=/opt/pacman \
             --build="${_triple}" \
@@ -164,12 +349,15 @@ WEOF
             --disable-multilib \
             --disable-nls \
             --disable-bootstrap \
+            --enable-libsanitizer \
             --enable-checking=release \
             --with-pkgversion="${_pkgver_label}" \
             --with-system-zlib
     fi
 
-    make -j"$(sysctl -n hw.ncpu)"
+    make -j"$(sysctl -n hw.ncpu)" \
+        CFLAGS_FOR_TARGET="-O2 -g -fno-reorder-blocks-and-partition" \
+        CXXFLAGS_FOR_TARGET="-O2 -g -fno-reorder-blocks-and-partition"
 }
 
 package() {
