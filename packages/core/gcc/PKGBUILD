@@ -1,7 +1,7 @@
 # Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
 pkgname=gcc
 pkgver=14.2.0
-pkgrel=2
+pkgrel=3
 pkgdesc="The GNU Compiler Collection (native Darwin port for Intel & Apple Silicon)"
 arch=('darwin_x86_64' 'darwin_arm64')
 url="https://gcc.gnu.org"
@@ -217,6 +217,67 @@ const mach_header *get_dyld_hdr() {
     open(path, "w").write(txt)
 PYEOF
     fi
+
+    # Emit .cfi_startproc after cold section function label so Mach-O atoms never span a non-private symbol
+    python3 - << 'PYEOF'
+p_hdr = "gcc/debug.h"
+t_hdr = open(p_hdr).read()
+if "dwarf2out_switch_text_section_cfi_start" not in t_hdr:
+    old = "extern void dwarf2out_switch_text_section (void);"
+    new = old + "\nextern void dwarf2out_switch_text_section_cfi_start (void);"
+    assert old in t_hdr
+    open(p_hdr, "w").write(t_hdr.replace(old, new, 1))
+
+p_dw = "gcc/dwarf2out.cc"
+t_dw = open(p_dw).read()
+if "dwarf2out_switch_text_section_cfi_start" not in t_dw:
+    old = """  in_text_section_p = sect == text_section;
+
+  if (dwarf2out_do_cfi_asm ())
+    dwarf2out_do_cfi_startproc (true);
+
+  var_location_switch_text_section ();
+
+  if (cold_text_section != NULL)
+    set_cur_line_info_table (sect);
+}"""
+    new = """  in_text_section_p = sect == text_section;
+
+  var_location_switch_text_section ();
+
+  if (cold_text_section != NULL)
+    set_cur_line_info_table (sect);
+}
+
+/* Emit .cfi_startproc after the cold section label has been output.  */
+
+void
+dwarf2out_switch_text_section_cfi_start (void)
+{
+  if (dwarf2out_do_cfi_asm ())
+    dwarf2out_do_cfi_startproc (true);
+}"""
+    assert old in t_dw
+    open(p_dw, "w").write(t_dw.replace(old, new, 1))
+
+p_fin = "gcc/final.cc"
+t_fin = open(p_fin).read()
+if "dwarf2out_switch_text_section_cfi_start" not in t_fin:
+    old = """\t      if (dwarf2out_do_frame ()
+\t          && cfun->fde->dw_fde_second_begin != NULL)
+\t\tASM_OUTPUT_LABEL (asm_out_file, cfun->fde->dw_fde_second_begin);
+\t    }
+\t  break;"""
+    new = """\t      if (dwarf2out_do_frame ()
+\t          && cfun->fde->dw_fde_second_begin != NULL)
+\t\tASM_OUTPUT_LABEL (asm_out_file, cfun->fde->dw_fde_second_begin);
+\t    }
+\t  if (dwarf2out_do_frame ())
+\t    dwarf2out_switch_text_section_cfi_start ();
+\t  break;"""
+    assert old in t_fin
+    open(p_fin, "w").write(t_fin.replace(old, new, 1))
+PYEOF
     mkdir -p "$srcdir/build"
 }
 
