@@ -1,0 +1,124 @@
+# Maintainer: Revanth Reddy Nemtoor <developerrevanth123@gmail.com>
+
+pkgname=where
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="A fast replacement for the which and where commands on Linux and macOS."
+arch=('darwin_x86_64' 'darwin_arm64' 'x86_64' 'aarch64')
+url="https://github.com/revanthnemtoor/where"
+license=('MIT')
+depends_x86_64=('gcc-libs' 'glibc')
+depends_aarch64=('gcc-libs' 'glibc')
+depends_darwin_x86_64=()
+depends_darwin_arm64=()
+provides=('where')
+conflicts=('where')
+options=('!lto' '!strip' '!debug')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/revanthnemtoor/where/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('6da7d1299a99123735c4c1887d7bf667ab432837663dc53ee9fe4ccac425c9f6')
+source_darwin_arm64=(
+  "https://static.rust-lang.org/dist/rustc-1.99.1-x86_64-apple-darwin.tar.xz"
+  "https://static.rust-lang.org/dist/rust-std-1.99.1-x86_64-apple-darwin.tar.xz"
+  "https://static.rust-lang.org/dist/rust-std-1.99.1-aarch64-apple-darwin.tar.xz"
+)
+sha256sums_darwin_arm64=('SKIP' 'SKIP' 'SKIP')
+
+_rust_target() {
+  case "$CARCH" in
+    darwin_x86_64) echo "x86_64-apple-darwin" ;;
+    darwin_arm64)  echo "aarch64-apple-darwin" ;;
+    x86_64)        echo "x86_64-unknown-linux-gnu" ;;
+    aarch64)       echo "aarch64-unknown-linux-gnu" ;;
+  esac
+}
+
+_setup_rust_env() {
+  if [[ "$OSTYPE" == darwin* ]]; then
+    export PATH="/opt/local/bin:$PATH"
+    export CC="/usr/bin/clang"
+    export CXX="/usr/bin/clang++"
+    export SDKROOT="${SDKROOT:-$(xcrun --show-sdk-path)}"
+    export MACOSX_DEPLOYMENT_TARGET="15.0"
+    export CARGO_TARGET_X86_64_APPLE_DARWIN_LINKER="/usr/bin/clang"
+    export CARGO_TARGET_AARCH64_APPLE_DARWIN_LINKER="/usr/bin/clang"
+  fi
+  export CARGO_TARGET_DIR=target
+
+  if [[ "$CARCH" == "darwin_arm64" ]] && [[ "$(uname -m)" != "arm64" ]]; then
+    local _tc="$srcdir/rust-toolchain"
+    if [[ ! -x "$_tc/bin/rustc" ]]; then
+      mkdir -p "$_tc"
+      for _pkg in \
+        "$srcdir/rustc-1.99.1-x86_64-apple-darwin" \
+        "$srcdir/rust-std-1.99.1-x86_64-apple-darwin" \
+        "$srcdir/rust-std-1.99.1-aarch64-apple-darwin"; do
+        "$_pkg/install.sh" --prefix="$_tc" --disable-ldconfig >/dev/null
+      done
+    fi
+    export RUSTC="$_tc/bin/rustc"
+  fi
+}
+
+build() {
+  cd "where-$pkgver"
+  _setup_rust_env
+  local _target
+  _target="$(_rust_target)"
+  if [[ "$CARCH" == "darwin_arm64" ]] && [[ "$(uname -m)" != "arm64" ]]; then
+    cargo build --locked --release --target "$_target"
+  elif [[ "$OSTYPE" == darwin* ]]; then
+    cargo build --locked --release --target "$_target"
+  else
+    cargo build --locked --release
+  fi
+}
+
+check() {
+  cd "where-$pkgver"
+  _setup_rust_env
+  if [[ "$CARCH" == "darwin_arm64" ]] && [[ "$(uname -m)" != "arm64" ]]; then
+    return 0
+  fi
+  local _target
+  _target="$(_rust_target)"
+  if [[ "$OSTYPE" == darwin* ]]; then
+    cargo test --locked --release --target "$_target"
+  else
+    cargo test --locked --release
+  fi
+}
+
+_install_file() {
+  local mode="$1"
+  local src="$2"
+  local dst="$3"
+  mkdir -p "$(dirname "$dst")"
+  install -m "$mode" "$src" "$dst"
+}
+
+package() {
+  cd "where-$pkgver"
+  local _prefix="/opt/pacman"
+  local _sysconfdir="/opt/pacman/etc"
+  local _bin="target/$(_rust_target)/release/where"
+  if [[ "$OSTYPE" != darwin* ]]; then
+    _prefix="/usr"
+    _sysconfdir="/etc"
+    if [[ ! -f "$_bin" ]]; then
+      _bin="target/release/where"
+    fi
+  fi
+
+  _install_file 755 "$_bin" "$pkgdir$_prefix/bin/where"
+  _install_file 644 "docs/where.1" "$pkgdir$_prefix/share/man/man1/where.1"
+  _install_file 644 "LICENSE" "$pkgdir$_prefix/share/licenses/$pkgname/LICENSE"
+
+  # Install shell integration scripts
+  _install_file 644 "shell/where.bash" "$pkgdir$_sysconfdir/profile.d/where.sh"
+  _install_file 644 "shell/where.fish" "$pkgdir$_prefix/share/fish/vendor_conf.d/where.fish"
+  _install_file 644 "shell/where.zsh" "$pkgdir$_prefix/share/where/where.zsh"
+
+  if [[ "$OSTYPE" == darwin* ]]; then
+    codesign --force --sign - "$pkgdir$_prefix/bin/where"
+  fi
+}

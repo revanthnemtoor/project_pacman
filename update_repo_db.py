@@ -53,6 +53,18 @@ def update_repo(repo_name):
         cmd = ["/opt/pacman/bin/repo-add", "-q", "-s", "-k", GPG_KEY, "--include-sigs", str(db_arm)] + arm_pkgs
         subprocess.run(cmd, check=True)
 
+    # 4. Add Linux x86_64 and aarch64 packages if present
+    for linux_arch in ("x86_64", "aarch64"):
+        linux_pkgs = sorted([
+            str(p) for p in rdir.glob(f"*-{linux_arch}.pkg.tar.zst")
+            if "-darwin_" not in p.name
+        ])
+        if linux_pkgs:
+            db_linux = rdir / f"{repo_name}-{linux_arch}.db.tar.gz"
+            print(f"  -> Indexing {len(linux_pkgs)} {linux_arch} packages into {db_linux.name} (with PGP signatures)...")
+            cmd = ["/opt/pacman/bin/repo-add", "-q", "-s", "-k", GPG_KEY, "--include-sigs", str(db_linux)] + linux_pkgs
+            subprocess.run(cmd, check=True)
+
     # Convert any symlinks created by repo-add into real binary files for GitHub raw compatibility
     for p in list(rdir.glob("*.db*")) + list(rdir.glob("*.files*")):
         if p.is_symlink():
